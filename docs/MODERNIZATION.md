@@ -25,10 +25,9 @@ holiday tooltips. All are standalone and unsigned, so SmartScreen may warn about
   `powershell -ExecutionPolicy Bypass -File tests\windows\ui.ps1 -Part basic` and
   again with `-Part windows` and `-Part holidays`, in a desktop session.
 
-The Visual Studio project still targets `v120` (VS 2013) and Win32 only. It builds
-with these overrides:
-
-    msbuild TrayCalendar.sln /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0.26100.0
+`TrayCalendar.sln` opens in Visual Studio 2022 and later, for x86 and x64. It builds
+into `build_output\vs\` and uses the newest toolset installed. The released programs
+come from the script, not from the project.
 
 ## Fixed
 
@@ -78,14 +77,22 @@ year aren't supported.
 The backslash include path in `SystemTrayIcon.cpp` was also changed so that
 non-Microsoft compilers accept it.
 
+### Code rework
+
+The calendar looks the same as before.
+
+- **Drawing:** everything is drawn in one place, off-screen, and only the part that
+  changed is copied to the window. The 50 ms redraw timer is gone: the clock wakes the
+  program once a second, and tooltips use their own timer.
+- **Dates:** `CalculateMonth` steps through day numbers instead of month-length tables.
+  It gives the same layout as the old code for every date in 2024-2032, for 3-7 months.
+- **Duplicate code:** there is one cleanup, one way to quit and one tooltip. The source
+  went from about 1,700 to 1,100 lines.
+
+Pictures of the old and new versions match exactly at 100% and 150%. At 200% the edges
+of the text differ by one brightness level out of 255.
+
 ## Still to do
 
-### Optimisation and cleanup
-- Replace the 50 ms redraw timer with repaints on change, drawn off-screen first.
-  A one-second clock timer is enough.
-- Replace the arithmetic in `CalculateMonth` with real date functions.
-- Merge the duplicated cleanup, show/hide and tooltip code.
-- Update the project: current toolset, x64, no `UpgradeFromVC71.props`.
 - The old Visual Studio caches (about 64 MB) are no longer tracked but remain in the
   Git history.
-- Choose a licence.

@@ -90,6 +90,16 @@ if($Part -eq 'basic'){
  # changed, empty and wrong hotkey text
  New-ItemProperty $key HotkeyShow -Value 'ctrl + alt + F9' -Force|Out-Null;New-ItemProperty $key HotkeyQuit -Value '' -Force|Out-Null;New-ItemProperty $key HotkeyRestart -Value 'Shift+A' -Force|Out-Null
  $p=Go 'dist\TrayCalendar-x86.exe'; L "custom: Ctrl+Alt+F9 free=$([W]::Free(3,0x78)), emptied quit free=$([W]::Free(7,0x51)), wrong restart uses default, free=$([W]::Free(7,0x57))"; Quit $p 'custom'
+ # the corners and the Exit command
+ function Strip($p,$x,$y,$w,$h){$r=Rect $p;$b=New-Object Drawing.Bitmap $w,$h;$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen(($r.l+$x),($r.t+$y),0,0,$b.Size);$g.Dispose();$m=New-Object IO.MemoryStream;$b.Save($m,[Drawing.Imaging.ImageFormat]::Bmp);$b.Dispose();[Convert]::ToBase64String($m.ToArray())}
+ SetReg 3 DWord
+ $p=Go 'build_output\FakeClock.exe';$r=Rect $p;$w=$r.r-$r.l;$h=$r.b-$r.t
+ Post $p 0x201 0 ((($h-10) -shl 16) -bor ($w-10));Start-Sleep -m 300;L "bottom corner hides: visible=$(Vis $p) running=$(-not $p.HasExited)"
+ Post $p 0x312 101;Start-Sleep -m 300;Post $p 0x201 0 ((10 -shl 16) -bor ($w-10));L "top corner quits=$($p.WaitForExit(3000)) exit=$($p.ExitCode)"
+ $p=Go 'build_output\FakeClock.exe';Post $p 0x111 105;L "Exit command quits=$($p.WaitForExit(3000)) exit=$($p.ExitCode)"
+ # the clock shows every second, and a tooltip goes away by itself after 4 seconds
+ $env:TC_DATE='2027-05-03';$p=Go 'build_output\FakeClock.exe';$c=@{};$e=(Get-Date).AddMilliseconds(5000);while((Get-Date) -lt $e){$c[(Strip $p 22 ($h-20) ($w-44) 18)]=1;Start-Sleep -m 100};L "clock pictures in 5 s=$($c.Count)"
+ $n=Strip $p 180 45 100 40;Post $p 0x200 0 ((10 -shl 16) -bor 172);$v=@();foreach($s in 600,900,2500,2000){Start-Sleep -m $s;$v+=($n -ne (Strip $p 180 45 100 40))};L "tooltip shown at 0.6, 1.5, 4, 6 s=$v";Quit $p 'expire';$env:TC_DATE=$null
  # scaling
  foreach($x in 120,144,192){$env:TC_DPI=$x;$p=Go 'build_output\FakeClock.exe';$r=Rect $p;L "dpi $x size=$($r.r-$r.l)x$($r.b-$r.t) $(Place $p)";Shot $p "dpi$x";Quit $p "dpi$x"}
  $env:TC_DPI=$null
