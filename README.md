@@ -8,10 +8,14 @@ once. Written in C++ on the bare Win32 API in 2006, and updated for Windows 11 i
 
 - 3 to 7 months side by side, one week per column
 - Holidays from a text file you can edit
+- Today's date in the tray icon
+- Light or dark, following Windows
 - One small program: nothing to install, no other files needed except the holidays
 - Sits above the taskbar and scales with the display
 
-The program's text is in Russian, with month names in Russian and Ukrainian.
+The calendar is in Russian or Ukrainian. The About window is in Russian.
+
+![The dark calendar, in Ukrainian](docs/screenshots/dark.png)
 
 ## Install
 
@@ -26,13 +30,22 @@ It was tested on Windows 11.
 | Action | What it does |
 |---|---|
 | Click the tray icon, or Ctrl+Alt+Shift+Z | Show or hide the calendar |
-| Page Up / Page Down | One month more or fewer |
+| Right-click the tray icon | Menu: show or hide, about, quit |
+| **+** and **−**, or Page Up / Page Down | One month more or fewer |
+| Mouse wheel, or the left and right arrow keys | Earlier or later months |
+| Click the date at the bottom, or Home | Back to today |
 | Point at a holiday | Its name and description |
 | Point at a month's name | The holidays in that month |
-| Click the bottom-right corner | Hide |
-| Click the top-right corner, or Ctrl+Alt+Shift+Q | Quit |
+| **×** | Hide; the program keeps running in the tray |
+| Ctrl+Alt+Shift+Q | Quit |
 | Ctrl+Alt+Shift+W | Restart, to read changed settings and holidays |
 | Alt+? | About, with the hotkeys in use |
+
+### Language
+
+Set the text value `Language` in `HKEY_CURRENT_USER\Software\TrayCalendar` to `ru`
+for Russian or `uk` for Ukrainian, then restart the program with Ctrl+Alt+Shift+W.
+Holidays appear as written in `hdays.dat`.
 
 ### Hotkeys
 
@@ -85,8 +98,7 @@ linker that comes with Rust, and mingw-w64. The programs go to `dist/`.
 - `tests/windows/ui.ps1` runs the program on Windows and checks its behaviour. Build
   with `tools\build-windows.cmd test` first.
 
-[docs/MODERNIZATION.md](docs/MODERNIZATION.md) has the details of the 2026 update and
-what is left to do.
+[docs/MODERNIZATION.md](docs/MODERNIZATION.md) has the details of the 2026 update.
 
 ## Licence
 

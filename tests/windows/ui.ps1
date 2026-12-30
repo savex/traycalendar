@@ -1,9 +1,9 @@
 # UI test. First run: tools\build-windows.cmd test
 # Then run this from a desktop session (not plain SSH), with -Part basic, then
-# -Part windows, then -Part holidays. Each part takes under a minute.
+# -Part windows, -Part holidays and -Part look. Each part takes under a minute.
 # Results go to build_output\ui.log and build_output\*.png. It stops without
 # changing anything if TrayCalendar settings already exist for this user.
-param([ValidateSet('basic','windows','holidays')]$Part='basic')
+param([ValidateSet('basic','windows','holidays','look')]$Part='basic')
 $ErrorActionPreference='Continue'
 $root=(Resolve-Path "$PSScriptRoot\..\..").Path; $d="$root\build_output"; $log="$d\ui-$Part.log"; Remove-Item "$d\ui.done","$log" -EA 0
 function L($m){Add-Content $log $m}
@@ -21,6 +21,7 @@ public static class W{
  [DllImport("user32")]public static extern bool IsWindowVisible(IntPtr h);
  [DllImport("user32")]public static extern int GetGuiResources(IntPtr p,int f);
  [DllImport("user32",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);
+ [DllImport("user32",CharSet=CharSet.Unicode)]public static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
  public static string Title(IntPtr h){var s=new StringBuilder(99);GetWindowText(h,s,99);return s.ToString();}
  [DllImport("user32")]public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
  [DllImport("user32")]public static extern bool SystemParametersInfo(int a,int b,out R r,int c);
@@ -46,6 +47,13 @@ function Post($p,$m,$w,$l=0){[void][W]::PostMessage([W]::Find($p.Id),$m,[IntPtr]
 function Rect($p){$r=New-Object R;[void][W]::GetWindowRect([W]::Find($p.Id),[ref]$r);$r}
 function Width($p){$r=Rect $p;$r.r-$r.l}
 function Shot($p,$n){$r=Rect $p;$b=New-Object Drawing.Bitmap ($r.r-$r.l),($r.b-$r.t);$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($r.l,$r.t,0,0,$b.Size);$b.Save("$d\$n.png");$g.Dispose();$b.Dispose()}
+function Grab($p){$r=Rect $p;$b=New-Object Drawing.Bitmap ($r.r-$r.l),($r.b-$r.t);$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($r.l,$r.t,0,0,$b.Size);$g.Dispose();$b}
+# pixels (one in four) that differ in the days area
+function CountChanged($a,$b){$n=0;for($y=34;$y -lt $a.Height-42;$y+=2){for($x=36;$x -lt $a.Width-10;$x+=2){if($a.GetPixel($x,$y).ToArgb() -ne $b.GetPixel($x,$y).ToArgb()){$n++}}};$n}
+function Strip($p,$x,$y,$w,$h){$r=Rect $p;$b=New-Object Drawing.Bitmap $w,$h;$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen(($r.l+$x),($r.t+$y),0,0,$b.Size);$g.Dispose();$m=New-Object IO.MemoryStream;$b.Save($m,[Drawing.Imaging.ImageFormat]::Bmp);$b.Dispose();[Convert]::ToBase64String($m.ToArray())}
+function At($p,$m,$x,$y){Post $p $m 0 (($y -shl 16) -bor $x)}
+# the buttons at 100% scale, counted from the right: 1 close, 2 more months, 3 fewer
+function Button($p,$n){At $p 0x201 ((Width $p)+2-24*$n) 221;Start-Sleep -m 300}
 function Go($exe){$p=Start-Process "$root\$exe" -PassThru;$script:procs+=$p;[void]$p.Handle;Start-Sleep -m 900;Post $p 0x312 101;Start-Sleep -m 700;$p}
 function Quit($p,$n){Post $p 0x312 102;if($p.WaitForExit(3000)){L "$n quit exit=$($p.ExitCode)"}else{L "$n DID NOT QUIT";$p.Kill()}}
 function SetReg($v,$t){if(!(Test-Path $key)){New-Item $key|Out-Null};New-ItemProperty $key MonthNumberToDisplay -Value $v -PropertyType $t -Force|Out-Null}
@@ -68,7 +76,7 @@ if($Part -eq 'basic'){
  SetReg 5 DWord
  $p=Go 'build_output\FakeClock.exe'; Start-Sleep -m 1500; Shot $p 'before'; Start-Sleep 9; Shot $p 'after'
  $r=Rect $p; $l=(90 -shl 16) -bor 100; Post $p 0x200 0 $l; Start-Sleep -m 2000; Shot $p 'tip_on'; Post $p 0x2A3 0; Start-Sleep -m 700; Shot $p 'tip_off'
- $l=(10 -shl 16) -bor 100; Post $p 0x200 0 $l; Start-Sleep -m 2000; Shot $p 'tip_month'; Post $p 0x2A3 0
+ $l=(15 -shl 16) -bor 100; Post $p 0x200 0 $l; Start-Sleep -m 2000; Shot $p 'tip_month'; Post $p 0x2A3 0
  Quit $p 'fake'
 }elseif($Part -eq 'windows'){
  function Vis($p){[W]::IsWindowVisible([W]::Find($p.Id))}
@@ -78,7 +86,9 @@ if($Part -eq 'basic'){
  $p=Go 'dist\TrayCalendar-x64.exe'; $h=[W]::Find($p.Id)
  L "running: old Ctrl+Shift+Z/W/Q free=$([W]::Free(6,0x5A)) $([W]::Free(6,0x57)) $([W]::Free(6,0x51)); new ones free=$([W]::Free(7,0x5A)) $([W]::Free(7,0x57)) $([W]::Free(7,0x51))"
  L "placement: $(Place $p)"
- $v=@(Vis $p);foreach($m in 0x201,0x201,0x204,0x204){Post $p 0x400 1 $m;Start-Sleep -m 300;$v+=Vis $p}; L "left,left,right,right click visible=$v"
+ $v=@(Vis $p);foreach($m in 0x201,0x201){Post $p 0x400 1 $m;Start-Sleep -m 300;$v+=Vis $p}; L "left,left click visible=$v"
+ function Menu{$m=[W]::FindWindow('#32768',$null);($m -ne [IntPtr]::Zero) -and [W]::IsWindowVisible($m)}
+ $v=@(Menu);Post $p 0x400 1 0x205;Start-Sleep -m 500;$v+=Menu;Post $p 0x1F 0;Start-Sleep -m 300;$v+=Menu;L "tray menu before, after right click, after cancel=$v"
  # Explorer restart: drop the icon, then send the message Explorer sends
  $i=@([W]::HasIcon($h));[void][W]::DropIcon($h);Start-Sleep -m 400;$i+=[W]::HasIcon($h);Post $p ([W]::RegisterWindowMessage('TaskbarCreated')) 0;Start-Sleep -m 600;$i+=[W]::HasIcon($h); L "tray icon at start, lost, restored=$i"
  # second copy
@@ -90,47 +100,65 @@ if($Part -eq 'basic'){
  # changed, empty and wrong hotkey text
  New-ItemProperty $key HotkeyShow -Value 'ctrl + alt + F9' -Force|Out-Null;New-ItemProperty $key HotkeyQuit -Value '' -Force|Out-Null;New-ItemProperty $key HotkeyRestart -Value 'Shift+A' -Force|Out-Null
  $p=Go 'dist\TrayCalendar-x86.exe'; L "custom: Ctrl+Alt+F9 free=$([W]::Free(3,0x78)), emptied quit free=$([W]::Free(7,0x51)), wrong restart uses default, free=$([W]::Free(7,0x57))"; Quit $p 'custom'
- # the corners and the Exit command
- function Strip($p,$x,$y,$w,$h){$r=Rect $p;$b=New-Object Drawing.Bitmap $w,$h;$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen(($r.l+$x),($r.t+$y),0,0,$b.Size);$g.Dispose();$m=New-Object IO.MemoryStream;$b.Save($m,[Drawing.Imaging.ImageFormat]::Bmp);$b.Dispose();[Convert]::ToBase64String($m.ToArray())}
+ # the buttons and the Exit command
  SetReg 3 DWord
- $p=Go 'build_output\FakeClock.exe';$r=Rect $p;$w=$r.r-$r.l;$h=$r.b-$r.t
- Post $p 0x201 0 ((($h-10) -shl 16) -bor ($w-10));Start-Sleep -m 300;L "bottom corner hides: visible=$(Vis $p) running=$(-not $p.HasExited)"
- Post $p 0x312 101;Start-Sleep -m 300;Post $p 0x201 0 ((10 -shl 16) -bor ($w-10));L "top corner quits=$($p.WaitForExit(3000)) exit=$($p.ExitCode)"
+ $p=Go 'build_output\FakeClock.exe';$w=@(Width $p);foreach($n in 2,2,3,3,3){Button $p $n;$w+=Width $p};L "widths after more,more,fewer,fewer,fewer=$w"
+ Button $p 1;L "close button hides: visible=$(Vis $p) running=$(-not $p.HasExited)";Quit $p 'buttons'
  $p=Go 'build_output\FakeClock.exe';Post $p 0x111 105;L "Exit command quits=$($p.WaitForExit(3000)) exit=$($p.ExitCode)"
  # the clock shows every second, and a tooltip goes away by itself after 4 seconds
- $env:TC_DATE='2027-05-03';$p=Go 'build_output\FakeClock.exe';$c=@{};$e=(Get-Date).AddMilliseconds(5000);while((Get-Date) -lt $e){$c[(Strip $p 22 ($h-20) ($w-44) 18)]=1;Start-Sleep -m 100};L "clock pictures in 5 s=$($c.Count)"
- $n=Strip $p 180 45 100 40;Post $p 0x200 0 ((10 -shl 16) -bor 172);$v=@();foreach($s in 600,900,2500,2000){Start-Sleep -m $s;$v+=($n -ne (Strip $p 180 45 100 40))};L "tooltip shown at 0.6, 1.5, 4, 6 s=$v";Quit $p 'expire';$env:TC_DATE=$null
+ $env:TC_DATE='2027-05-03';$p=Go 'build_output\FakeClock.exe';$c=@{};$e=(Get-Date).AddMilliseconds(5000);while((Get-Date) -lt $e){$c[(Strip $p 12 212 260 18)]=1;Start-Sleep -m 100};L "clock pictures in 5 s=$($c.Count)"
+ $n=Strip $p 180 45 100 40;Post $p 0x200 0 ((15 -shl 16) -bor 172);$v=@();foreach($s in 600,900,2500,2000){Start-Sleep -m $s;$v+=($n -ne (Strip $p 180 45 100 40))};L "tooltip shown at 0.6, 1.5, 4, 6 s=$v";Quit $p 'expire';$env:TC_DATE=$null
  # scaling
  foreach($x in 120,144,192){$env:TC_DPI=$x;$p=Go 'build_output\FakeClock.exe';$r=Rect $p;L "dpi $x size=$($r.r-$r.l)x$($r.b-$r.t) $(Place $p)";Shot $p "dpi$x";Quit $p "dpi$x"}
  $env:TC_DPI=$null
+}elseif($Part -eq 'look'){
+ function Lang($v){New-ItemProperty $key Language -Value $v -Force|Out-Null}
+ function Wheel($p,[int]$n){Post $p 0x20A ([int64](($n*120) -band 0xFFFF) -shl 16);Start-Sleep -m 300}
+ # scrolling: wheel, arrow keys, and a click on the date to come back
+ $env:TC_DATE='2026-12-30';SetReg 3 DWord;$p=Go 'build_output\FakeClock.exe';$a=Grab $p;$w=@(Width $p)
+ Wheel $p 1;$b=Grab $p;$w+=Width $p;$c=@(CountChanged $a $b);Wheel $p 1;Wheel $p 1;$b=Grab $p;$w+=Width $p;$c+=CountChanged $a $b;$b.Save("$d\look_scrolled.png")
+ At $p 0x201 60 221;Start-Sleep -m 300;$c+=CountChanged $a (Grab $p)
+ Post $p 0x101 0x27;Start-Sleep -m 300;$c+=CountChanged $a (Grab $p);Wheel $p 1;$c+=CountChanged $a (Grab $p)
+ 1..3|%{Post $p 0x20A ([int64]40 -shl 16)};Start-Sleep -m 300;$c+=CountChanged $a (Grab $p);Post $p 0x101 0x24;Start-Sleep -m 300;$c+=CountChanged $a (Grab $p)
+ Wheel $p -5;Post $p 0x312 101;Start-Sleep -m 200;Post $p 0x312 101;Start-Sleep -m 400;$c+=CountChanged $a (Grab $p)
+ L "changed after: 1 up, 3 up, click on date, right key, 1 up, 3 small steps up, home, reopened=$c";L "width while scrolling=$w"
+ At $p 0x200 ((Width $p)-46) 221;Start-Sleep -m 300;Shot $p 'look_button';Quit $p 'scroll'
+ # dark, Ukrainian, scaled
+ foreach($x in @(@('light3',3,192,$null,'ru'),@('dark3',3,192,'1','uk'),@('light7',7,96,$null,'uk'),@('dark7',7,96,'1','ru'),@('light125',5,120,$null,'ru'))){SetReg $x[1] DWord;$env:TC_DPI=$x[2];$env:TC_DARK=$x[3];Lang $x[4];$p=Go 'build_output\FakeClock.exe';Shot $p "look_$($x[0])";$b=Grab $p;$c=$b.GetPixel(40*$x[2]/96,12*$x[2]/96);L "$($x[0]) width=$($b.Width) background=$($c.R),$($c.G),$($c.B)";Quit $p $x[0]}
+ $env:TC_DARK=$null;$env:TC_DPI=$null;Lang 'xx';$p=Go 'build_output\FakeClock.exe';L "unknown language: running=$(-not $p.HasExited)";Quit $p 'lang'
+ # Windows changes its colours while the calendar is open
+ $env:TC_DATE='2026-12-30';$p=Go 'build_output\FakeClock.exe';$c=@();$h=[W]::Find($p.Id)
+ foreach($n in 0,1,2){if($n -eq 1){New-ItemProperty $key TestDark -Value 1 -Force|Out-Null};if($n -eq 2){Remove-ItemProperty $key TestDark};if($n){$m=[Runtime.InteropServices.Marshal]::StringToHGlobalUni('ImmersiveColorSet');[void][W]::SendMessage($h,0x1A,[IntPtr]0,$m);Start-Sleep -m 400};$b=Grab $p;$c+=$b.GetPixel(40,12).R;$b.Dispose()}
+ L "background red: light, switched to dark, back to light=$c";Quit $p 'switch'
+ # the tray icon follows the date at midnight while the calendar stays hidden
+ $env:TC_DATE=$null
+ function Icon($p,$n,$bg){$h=[W]::SendMessage([W]::Find($p.Id),0x7F,[IntPtr]0,[IntPtr]0);if($h -eq [IntPtr]::Zero){return 'none'};$b=New-Object Drawing.Bitmap 16,16;$g=[Drawing.Graphics]::FromImage($b);$g.Clear($bg);$i=[Drawing.Icon]::FromHandle($h);$g.DrawIconUnstretched($i,(New-Object Drawing.Rectangle 0,0,16,16));$g.Dispose();$b.Save("$d\look_$n.png");$s=0;for($y=0;$y -lt 16;$y++){for($x=0;$x -lt 16;$x++){$s=($s*31+$b.GetPixel($x,$y).R)%1000003}};$s}
+ $p=Start-Process "$root\build_output\FakeClock.exe" -PassThru;$procs+=$p;[void]$p.Handle;Start-Sleep -m 900;$white=[Drawing.Color]::White;$u=Icon $p 'icon31' $white;Start-Sleep 11;$v=Icon $p 'icon1' $white
+ L "tray icon changed at midnight=$($u -ne $v) hidden=$(-not [W]::IsWindowVisible([W]::Find($p.Id)))";Quit $p 'icon'
 }else{
  # Hover over "today" (found by its dark green) with the clock set to different days
  function Today($p){$r=Rect $p;$b=New-Object Drawing.Bitmap ($r.r-$r.l),($r.b-$r.t);$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($r.l,$r.t,0,0,$b.Size);$g.Dispose()
   for($y=0;$y -lt $b.Height;$y+=4){for($x=0;$x -lt $b.Width;$x+=4){$c=$b.GetPixel($x,$y);if($c.R -eq 45 -and $c.G -eq 90 -and $c.B -eq 40){$b.Dispose();return @(($x+4),($y+4))}}};$b.Dispose()}
- # the tooltip frame is pure RGB(180,0,0) along the first column of the days area
- function Tip($p){$r=Rect $p;$b=New-Object Drawing.Bitmap 1,($r.b-$r.t);$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen(($r.l+21),$r.t,0,0,$b.Size);$g.Dispose();$n=0;for($y=0;$y -lt $b.Height;$y++){$c=$b.GetPixel(0,$y);if($c.R -eq 180 -and $c.G -eq 0 -and $c.B -eq 0){$n++}};$b.Dispose();$n}
- function Hover($date,$months,$name){SetReg $months DWord;$env:TC_DATE=$date;$p=Go 'build_output\FakeClock.exe';$t=Today $p;Post $p 0x200 0 (($t[1] -shl 16) -bor $t[0]);Start-Sleep -m 1700;L "$name $date months=$months tooltip height=$(Tip $p)";Shot $p "hol_$name";Quit $p $name}
+ function Hover($date,$months,$name){SetReg $months DWord;$env:TC_DATE=$date;$p=Go 'build_output\FakeClock.exe';$t=Today $p;Post $p 0x200 0 (($t[1] -shl 16) -bor $t[0]);Start-Sleep -m 400;$a=Grab $p;Start-Sleep -m 1300;$b=Grab $p;L "$name $date months=$months tooltip changed=$(CountChanged $a $b)";$b.Save("$d\hol_$name.png");$a.Dispose();$b.Dispose();Quit $p $name}
  Hover '2027-01-01' 3 'newyear'; Hover '2027-03-08' 3 'long3'; Hover '2027-02-23' 7 'long7'; Hover '2027-05-01' 3 'weekend'; Hover '2027-03-09' 3 'ordinary'; Hover '2028-04-16' 3 'easter'; Hover '2027-06-20' 3 'trinity'; Hover '2028-05-14' 3 'mothers'
- # corner marks: count them at 100% scale, where a cell is 20 px and the step is 22
- function Marks($date,$months,$name){SetReg $months DWord;$env:TC_DATE=$date;$p=Go 'build_output\FakeClock.exe';Start-Sleep -m 300;$r=Rect $p;$b=New-Object Drawing.Bitmap ($r.r-$r.l),($r.b-$r.t);$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($r.l,$r.t,0,0,$b.Size);$g.Dispose()
-  $red=0;$light=0;for($x=39;$x -lt $b.Width-20;$x+=22){for($i=0;$i -lt 7;$i++){$c=$b.GetPixel($x,42+22*$i);if($c.R -eq 180 -and $c.G -eq 0){$red++};if($c.R -eq 245 -and $c.G -eq 255 -and $c.B -eq 245){$light++}}}
-  L "$name $date months=$months marks red=$red today=$light";$b.Save("$d\hol_$name.png");$b.Dispose();Quit $p $name}
+ # holiday dots: count them at 100% scale, where a cell is 22 px and the step is 24
+ function Marks($date,$months,$name){SetReg $months DWord;$env:TC_DATE=$date;$p=Go 'build_output\FakeClock.exe';Start-Sleep -m 300;$b=Grab $p
+  $red=0;$today=0;for($x=36;$x -lt $b.Width-20;$x+=24){for($i=0;$i -lt 7;$i++){$y=32+24*$i;$c=$b.GetPixel($x+11,$y+19);$k=$b.GetPixel($x+4,$y+11);if([Math]::Abs($c.R-180) -le 4 -and $c.G -le 4){$red++};if($c.R -eq 255 -and $c.G -eq 255 -and $k.R -eq 45 -and $k.G -eq 90){$today++}}}
+  L "$name $date months=$months marks red=$red today=$today";$b.Save("$d\hol_$name.png");$b.Dispose();Quit $p $name}
  Marks '2027-05-03' 3 'marks_may'; Marks '2027-01-01' 3 'marks_newyear'; Marks '2027-03-10' 7 'marks_seven'
- # hover over month names; count the pixels (one in four) that change below the header
- function Grab($p){$r=Rect $p;$b=New-Object Drawing.Bitmap ($r.r-$r.l),($r.b-$r.t);$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($r.l,$r.t,0,0,$b.Size);$g.Dispose();$b}
- function CountChanged($a,$b){$n=0;for($y=42;$y -lt $a.Height-22;$y+=2){for($x=22;$x -lt $a.Width-22;$x+=2){if($a.GetPixel($x,$y).ToArgb() -ne $b.GetPixel($x,$y).ToArgb()){$n++}}};$n}
+ # hover over month names
  SetReg 3 DWord;$env:TC_DATE='2027-05-03';$p=Go 'build_output\FakeClock.exe';$a=Grab $p
- foreach($h in @(@('may',172,10),@('june',270,30),@('april',75,30))){Post $p 0x200 0 (($h[2] -shl 16) -bor $h[1]);Start-Sleep -m 1700;$b=Grab $p;L "month $($h[0]) changed=$(CountChanged $a $b)";$b.Save("$d\hol_month_$($h[0]).png");$b.Dispose()}
+ foreach($h in @(@('may',172,15),@('june',280,15),@('april',75,15))){Post $p 0x200 0 (($h[2] -shl 16) -bor $h[1]);Start-Sleep -m 1700;$b=Grab $p;L "month $($h[0]) changed=$(CountChanged $a $b)";$b.Save("$d\hol_month_$($h[0]).png");$b.Dispose()}
  Post $p 0x2A3 0;Start-Sleep -m 500;$b=Grab $p;L "month after leaving changed=$(CountChanged $a $b)";Quit $p 'month'
- SetReg 7 DWord;$env:TC_DATE='2027-11-10';$p=Go 'build_output\FakeClock.exe';Post $p 0x200 0 ((10 -shl 16) -bor 560);Start-Sleep -m 1700;Shot $p 'hol_month_nextyear'
- Post $p 0x2A3 0;Start-Sleep -m 400;$a=Grab $p;Post $p 0x200 0 ((10 -shl 16) -bor 380);Start-Sleep -m 1700;$b=Grab $p;L "month november, no holidays, changed=$(CountChanged $a $b)";Quit $p 'nextyear'
+ SetReg 7 DWord;$env:TC_DATE='2027-11-10';$p=Go 'build_output\FakeClock.exe';Post $p 0x200 0 ((15 -shl 16) -bor 580);Start-Sleep -m 1700;Shot $p 'hol_month_nextyear'
+ Post $p 0x2A3 0;Start-Sleep -m 400;$a=Grab $p;Post $p 0x200 0 ((15 -shl 16) -bor 390);Start-Sleep -m 1700;$b=Grab $p;L "month november, no holidays, changed=$(CountChanged $a $b)";Quit $p 'nextyear'
  # UTF-8 file with two entries on one day, bad lines and an entry outside the section
  $f="$d\hdays.dat"; $save=[IO.File]::ReadAllBytes($f); $u=[char]0x416+[char]0x457
  try{[IO.File]::WriteAllText($f,"9;3;Outside;x~`r`n[HOLYDAYS]`r`n9;3;$u one;First~`r`n40;3;Bad;x~`r`nrubbish`r`n;;;`r`n9;3;Two & three`r`ntue2;3;Second Tuesday~`r`neaster-west;-19;Before Easter~`r`ntue6;3;Bad`r`nsun;3;Bad`r`neaster;999;Bad`r`n[EVENTS]`r`n9;3;Event;x~`r`n",(New-Object Text.UTF8Encoding $true));Hover '2027-03-09' 3 'utf8'
   Remove-Item $f;Hover '2027-01-01' 3 'nofile'}finally{[IO.File]::WriteAllBytes($f,$save)}
  $env:TC_DATE=$null
 }
-}catch{L "ERROR $_"}finally{
+}catch{L "ERROR $_ at line $($_.InvocationInfo.ScriptLineNumber)"}finally{
  $procs|?{!$_.HasExited}|%{$_.Kill()}
  Remove-Item $key -Recurse -EA 0; L "key left=$(Test-Path $key)"
  New-Item "$d\ui.done" -Force|Out-Null

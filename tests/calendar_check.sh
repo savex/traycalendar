@@ -17,6 +17,8 @@ typedef unsigned short WORD;
 struct RECT{int left,top,right,bottom;};
 #define ZeroMemory(p,n) memset(p,0,n)
 #define swprintf_s swprintf
+static int S(int px){return px;}
+void SetRect(RECT*r,int a,int b,int c,int d){r->left=a;r->top=b;r->right=c;r->bottom=d;}
 E
 # Pull the code under test out of the source by pattern, not line number.
 sed -n '/^enum HOLIDAYTYPE/p; /^struct stHOLIDAY/,/^}/{s/} holidays.*/};/;p;}; /^struct stDAY/,/^};/p; /^struct stSCREEN/,/^} Screen;/p; /^stDAY pDayMap/p; /^int iCell/p; /^RECT pRcMonth/p' "$W/u.cpp"

@@ -23,7 +23,7 @@ holiday tooltips. All are standalone and unsigned, so SmartScreen may warn about
   dates for 2024-2032.
 - UI test (Windows): `tools\build-windows.cmd test`, then
   `powershell -ExecutionPolicy Bypass -File tests\windows\ui.ps1 -Part basic` and
-  again with `-Part windows` and `-Part holidays`, in a desktop session.
+  again with `-Part windows`, `-Part holidays` and `-Part look`, in a desktop session.
 
 `TrayCalendar.sln` opens in Visual Studio 2022 and later, for x86 and x64. It builds
 into `build_output\vs\` and uses the newest toolset installed. The released programs
@@ -60,13 +60,13 @@ come from the script, not from the project.
   area, clear of the taskbar, and follows taskbar and screen changes.
 - **High DPI:** sizes and fonts scale with the main screen
   (`screenshots/scaled-200-percent.png`).
-- **Tray icon:** left-click shows and hides the calendar, as right-click does, and
+- **Tray icon:** left-click shows and hides the calendar, right-click opens a menu, and
   the icon returns after Explorer restarts.
 - **Single copy:** starting the app again shows the copy already running.
 
 ### Holidays
 
-Holidays have red numbers and a small mark in the corner of the day
+Holidays have red numbers and a small dot under the day
 (`screenshots/holidays.png`). Hovering over a holiday shows its name and text from `hdays.dat`
 (`screenshots/tooltip.png`); other days show no tooltip. Hovering over
 a month's name lists the holidays in that month. Each line under
@@ -78,9 +78,24 @@ format. The date test checks them for 2024-2032.
 The backslash include path in `SystemTrayIcon.cpp` was also changed so that
 non-Microsoft compilers accept it.
 
+### New look
+
+- **Colours:** light or dark, following the Windows setting for apps, and changing with it
+  while the program runs (`screenshots/dark.png`). High contrast uses the system colours.
+- **Grid:** no lines or stripes; only the main month is shaded, and today is in a circle.
+  Month names are in one row, with the year when it is not the current one.
+- **Windows 11:** rounded corners and the Segoe UI font. Windows 10 has square corners.
+- **Buttons:** fewer months, more months and close. Close hides the calendar; quitting is
+  in the tray menu.
+- **Tray icon:** shows the day of the month and changes at midnight, also while the
+  calendar is hidden.
+- **Language:** the registry value `Language` is `ru` or `uk`.
+- **Other months:** the mouse wheel or arrow keys move through time; a click on the date or
+  Home returns to today. The window keeps its width while moving.
+
 ### Code rework
 
-The calendar looks the same as before.
+Done before the new look, with no visible change.
 
 - **Drawing:** everything is drawn in one place, off-screen, and only the part that
   changed is copied to the window. The 50 ms redraw timer is gone: the clock wakes the
@@ -92,8 +107,3 @@ The calendar looks the same as before.
 
 Pictures of the old and new versions match exactly at 100% and 150%. At 200% the edges
 of the text differ by one brightness level out of 255.
-
-## Still to do
-
-- The old Visual Studio caches (about 64 MB) are no longer tracked but remain in the
-  Git history.
