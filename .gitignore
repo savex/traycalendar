@@ -61,3 +61,13 @@ test-results/
 # Libre office document temp files
 ~.lock*
 Documents/.~lock.Architecture.odg#
+# Visual Studio caches, upgrade reports and crash dumps
+.vs/
+ipch/
+*.sdf
+*.idb
+UpgradeLog*
+*.stackdump
+# MyConfig is a build output folder; only the resources for tools/build-mac.sh are kept
+MyConfig/*
+!MyConfig/TrayCalendar.res
