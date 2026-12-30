@@ -8,3 +8,8 @@ static void WINAPI FakeLocalTime(LPSYSTEMTIME o){static ULONGLONG t0=GetTickCoun
 // screen scale to imitate, for example TC_DPI=144 for 150%
 static UINT FakeDpi(){wchar_t b[8]={};GetEnvironmentVariableW(L"TC_DPI",b,8);int d=_wtoi(b);return d?d:96;}
 #define PRIMARY_DPI() FakeDpi()
+// Windows colour setting to imitate: dark with TC_DARK=1, or with a TestDark value in the
+// program's registry key, which can change while it runs. Light otherwise.
+static bool FakeLight(){wchar_t b[8]={};return !GetEnvironmentVariableW(L"TC_DARK",b,8)
+	&& RegGetValueW(HKEY_CURRENT_USER,L"Software\\TrayCalendar",L"TestDark",RRF_RT_ANY,NULL,NULL,NULL);}
+#define LIGHT_THEME(name) FakeLight()

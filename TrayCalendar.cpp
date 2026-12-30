@@ -13,6 +13,8 @@
 
 #define TM_CLOCK 104
 #define TM_HINT 105
+#define TM_DAY 106
+#define IDM_SHOW 40001 //tray menu: show or hide
 
 //Tooltips: shown after the mouse has rested this long, and for how long, in ms
 #define HINT_DELAY 1000
@@ -26,24 +28,28 @@
 
 #define REG_KEY L"Software\\TrayCalendar"
 #define REG_MONTHS L"MonthNumberToDisplay"
+#define REG_LANGUAGE L"Language"
 
 //Allowed number of months on screen
 #define MONTHS_MIN 3
 #define MONTHS_MAX 7
 
-#define BLACK RGB(0,0,0) //Черный
-#define RED RGB(180,0,0) //Красный
-#define RED_DARK RGB(180,100,100) //Красный
-#define MONTH_COLOR RGB(230,235,230) //Фон названий месяцев
-#define TMONTH_COLOR RGB(30,55,30) //Текст названий месяцев
-#define W_COLOR RGB(215,220,215) //Фон названий дней недели
-#define DAYBG_COLOR RGB(45,90,40) //Фон для текущего дня
-#define DAY_COLOR RGB(245,255,245) //Текст текущего дня
-#define LINES_COLOR RGB(210,210,210) //Разделительные линии
-#define BG_COLOR RGB(255,255,255) //Общий фон
-#define TEXT_COLOR RGB(35,80,35) //Обычный текст
-#define TEXT_COLOR_DARK RGB(115,140,115) //Обычный текст, серый
-#define SELECTED_DAY_COLOR RGB(179,188,179) //Фон выбранного мышкой дня
+//Цвета календаря
+struct stTHEME
+{
+	COLORREF bg;       //фон
+	COLORREF text;     //главный месяц
+	COLORREF dim;      //остальные месяцы
+	COLORREF shade;    //фон главного месяца
+	COLORREF red;      //выходные и праздники
+	COLORREF redDim;   //они же в остальных месяцах
+	COLORREF accent;   //сегодня
+	COLORREF onAccent; //текст на нем
+	COLORREF line;     //рамки и линии
+	COLORREF hover;    //под мышкой
+} theme;
+const stTHEME themeLight={RGB(255,255,255),RGB(35,64,42),RGB(102,117,106),RGB(237,243,236),RGB(180,0,0),RGB(168,85,85),RGB(45,90,40),RGB(255,255,255),RGB(214,221,214),RGB(215,225,214)};
+const stTHEME themeDark={RGB(31,36,32),RGB(227,236,227),RGB(152,166,154),RGB(42,51,43),RGB(255,138,128),RGB(201,136,130),RGB(140,192,132),RGB(16,36,14),RGB(57,67,58),RGB(62,74,63)};
 
 //My Global
 HWND hWnd;
@@ -52,14 +58,19 @@ bool msTrack = FALSE;
 bool bRestart = false;
 bool bQuit = false;
 SYSTEMTIME time;
-HFONT fntMonth, fntTime;
-RECT rcDays, rcClient, rcExit, rcMini, rcTime, rcWeekLeft, rcWeekRight, rcMonth;
+HFONT fntDay, fntBold, fntIcon;
+RECT rcDays, rcClient, rcTime;
+enum { BTN_FEWER, BTN_MORE, BTN_CLOSE, BTN_COUNT };
+RECT rcButton[BTN_COUNT];
+bool bRoundFrame=false; //Windows 11 rounds the window and draws its border
+HICON hDayIcon=NULL; //today's date, for the tray
+int iViewOffset=0; //months scrolled away from today
 RECT pRcMonth[12];
 RECT pDt; //Free area of the main screen, without the taskbar
 
 //Sizes in pixels at the current DPI
 int iDpi=96;
-int iCell=20, iGap=2, iStep=22; //day cell, gap between cells, cell+gap
+int iCell=22, iGap=2, iStep=24, iLeft=36, iTop=32; //day cell, gap between cells, cell+gap, corner of the days
 int S(int px) { return MulDiv(px,iDpi,96); }
 
 //Global hotkeys. The text is read from the registry value and can be changed there.
@@ -112,6 +123,13 @@ struct stTODAY
 	int iDay;
 } Today;
 
+//The month in the middle of the calendar
+struct stVIEW
+{
+	int iYear;
+	int iMonth;
+} View;
+
 //Экран
 struct stSCREEN
 {
@@ -131,22 +149,34 @@ struct stHINT
 	bool bVisible;
 } hint;
 
-wchar_t wNames[7][3] = {(L"Пн"),(L"Вт"),(L"Ср"),(L"Чт"),(L"Пт"),(L"Сб"),(L"Вс")};
-wchar_t wNamesBig[7][15] = {(L" понедельник"),(L" вторник"),(L" среда"),(L" четверг"),(L" пятница"),(L" суббота"),(L" воскресенье")};
-wchar_t sMonth[12][25] = {(L" января "),(L" февраля "),(L" марта "),(L" апреля "),(L" мая "),(L" июня "),(L" июля "),(L" августа "),(L" сентября "),(L" октября "),(L" ноября "),(L" декабря ")};
-const wchar_t* month[13] = {L"",
-	L"Январь/Сiчень",
-	L"Февраль/Лютий",
-	L"Март/Березень",
-	L"Апрель/Квiтень",
-	L"Май/Травень",
-	L"Июнь/Червень",
-	L"Июль/Липень",
-	L"Август/Серпень",
-	L"Сентябрь/Вересень",
-	L"Октябрь/Жовтень",
-	L"Ноябрь/Листопад",
-	L"Декабрь/Грудень"};
+//Тексты календаря. Язык задается в реестре, значение Language: ru или uk
+struct stLANG
+{
+	const wchar_t* code;
+	const wchar_t* month[13];
+	const wchar_t* monthOf[13]; //родительный падеж, для даты
+	const wchar_t* week[7];
+	const wchar_t* weekBig[7];
+	const wchar_t* menuShow;
+	const wchar_t* menuHide;
+	const wchar_t* menuAbout;
+	const wchar_t* menuExit;
+};
+const stLANG languages[]={
+	{L"ru",
+		{L"",L"Январь",L"Февраль",L"Март",L"Апрель",L"Май",L"Июнь",L"Июль",L"Август",L"Сентябрь",L"Октябрь",L"Ноябрь",L"Декабрь"},
+		{L"",L"января",L"февраля",L"марта",L"апреля",L"мая",L"июня",L"июля",L"августа",L"сентября",L"октября",L"ноября",L"декабря"},
+		{L"Пн",L"Вт",L"Ср",L"Чт",L"Пт",L"Сб",L"Вс"},
+		{L"Понедельник",L"Вторник",L"Среда",L"Четверг",L"Пятница",L"Суббота",L"Воскресенье"},
+		L"Показать",L"Скрыть",L"О программе...",L"Выход"},
+	{L"uk",
+		{L"",L"Січень",L"Лютий",L"Березень",L"Квітень",L"Травень",L"Червень",L"Липень",L"Серпень",L"Вересень",L"Жовтень",L"Листопад",L"Грудень"},
+		{L"",L"січня",L"лютого",L"березня",L"квітня",L"травня",L"червня",L"липня",L"серпня",L"вересня",L"жовтня",L"листопада",L"грудня"},
+		{L"Пн",L"Вт",L"Ср",L"Чт",L"Пт",L"Сб",L"Нд"},
+		{L"Понеділок",L"Вівторок",L"Середа",L"Четвер",L"П’ятниця",L"Субота",L"Неділя"},
+		L"Показати",L"Сховати",L"Про програму...",L"Вихід"},
+};
+const stLANG* lang=&languages[0];
 stDAY pDayMap[256];
 POINT ptMouse={-1,-1}; //-1,-1: the mouse is not over the calendar
 int iSelectedDay=-1; //day under the mouse
@@ -165,6 +195,13 @@ void CalculateLayout();
 void SetRects(HWND hWnd);
 void RefreshLayout(HWND hWnd);
 void UpdateMetrics();
+void ApplyTheme(HWND hWnd);
+void CheckDay(HWND hWnd);
+void UpdateTrayIcon(HWND hWnd);
+void ShowTrayMenu(HWND hWnd);
+void LoadLanguage();
+void ChangeMonths(HWND hWnd,int num);
+void ScrollTo(HWND hWnd,int offset);
 void ShowCalendar(HWND hWnd,bool bShow);
 void StartClock(HWND hWnd);
 void LoadHotkeys(HWND hWnd);
@@ -187,11 +224,14 @@ LRESULT CALLBACK	About(HWND, UINT, WPARAM, LPARAM);
 //Чистим за собой: и при выходе, и при перезапуске
 void CleanUp(HWND hWnd)
 {
-	DeleteObject(fntMonth);
-	DeleteObject(fntTime);
-	fntMonth=fntTime=NULL;
+	DeleteObject(fntDay);
+	DeleteObject(fntBold);
+	DeleteObject(fntIcon);
+	fntDay=fntBold=fntIcon=NULL;
 	delete ptrayIcon; //removes the icon from the tray
 	ptrayIcon=NULL;
+	if (hDayIcon) DestroyIcon(hDayIcon);
+	hDayIcon=NULL;
 	for (int i=0;i<HOTKEY_COUNT;i++) UnregisterHotKey(hWnd,hotkeys[i].id);
 }
 
@@ -314,7 +354,8 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 
 	//Работаем с реестром
 	RegistryTrack();
-    
+	LoadLanguage();
+
 	LoadHolidays();
 
 	//Калькулируем количество столбцов и размер экрана
@@ -322,7 +363,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 
 	//Создаем окно
 
-   hWnd = CreateWindow(szWindowClass, szTitle, WS_POPUPWINDOW | WS_SYSMENU,
+   hWnd = CreateWindow(szWindowClass, szTitle, WS_POPUP | WS_SYSMENU,
 	   pDt.right-Screen.wSizeX-Screen.wBorderX , pDt.bottom-Screen.wSizeY-Screen.wBorderY, 
 	   Screen.wSizeX, Screen.wSizeY, NULL, NULL, hInstance, NULL);
    SetWindowPos(hWnd,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE);
@@ -332,9 +373,12 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
       return FALSE;
    }
 
+   ApplyTheme(hWnd);
+
    //Setting tray icon
    ptrayIcon=new SystemTrayIcon();
    ptrayIcon->FAdd(hWnd,TRAYICON,LoadIcon(hInstance, MAKEINTRESOURCE(IDI_TRAY2)),L"Календарь",WM_TRAY);
+   CheckDay(hWnd);
 
    //Регистрируем горячую клавишу
    LoadHotkeys(hWnd);
@@ -357,28 +401,41 @@ void Fill(HDC hDC,const RECT& rc,COLORREF color)
 	FillRect(hDC,&rc,(HBRUSH)GetStockObject(DC_BRUSH));
 }
 
-//One line of text in the middle of a filled rectangle
-void DrawLabel(HDC hDC,const wchar_t* text,RECT rc,COLORREF textColor,COLORREF bgColor)
+//Smooth rounded rectangle or circle on a plain background: drawn large, then shrunk
+void FillRound(HDC hDC,const RECT& rc,int radius,COLORREF color,COLORREF bg)
 {
-	Fill(hDC,rc,bgColor);
-	SetBkColor(hDC,bgColor);
-	SetTextColor(hDC,textColor);
-	DrawText(hDC,text,-1,&rc,DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+	const int K=4;
+	int w=rc.right-rc.left,h=rc.bottom-rc.top;
+	HDC hMem=CreateCompatibleDC(hDC);
+	HBITMAP hBmp=hMem ? CreateCompatibleBitmap(hDC,w*K,h*K) : NULL;
+	if (hBmp) {
+		HGDIOBJ oldBmp=SelectObject(hMem,hBmp);
+		RECT all={0,0,w*K,h*K};
+		Fill(hMem,all,bg);
+		SetDCBrushColor(hMem,color);
+		SelectObject(hMem,GetStockObject(DC_BRUSH));
+		SelectObject(hMem,GetStockObject(NULL_PEN));
+		RoundRect(hMem,0,0,w*K+1,h*K+1,2*radius*K,2*radius*K);
+		int oldMode=SetStretchBltMode(hDC,HALFTONE);
+		SetBrushOrgEx(hDC,0,0,NULL);
+		StretchBlt(hDC,rc.left,rc.top,w,h,hMem,0,0,w*K,h*K,SRCCOPY);
+		SetStretchBltMode(hDC,oldMode);
+		SelectObject(hMem,oldBmp);
+		DeleteObject(hBmp);
+	}
+	else Fill(hDC,rc,color);
+	if (hMem) DeleteDC(hMem);
 }
 
-//Рисуем линии месяца по количеству столбцов
-void DrawLns(HDC hDC)
+void DrawLabel(HDC hDC,const wchar_t* text,RECT rc,COLORREF color,UINT align=DT_CENTER)
 {
-	RECT tm={rcDays.left+S(5),rcDays.top+iCell,rcDays.right-S(5),rcDays.top+iCell+iGap}; //горизонтальные
-	for (int i=1;i<7;i++) {
-		Fill(hDC,tm,LINES_COLOR);
-		OffsetRect(&tm,0,iStep);
-	}
-	SetRect(&tm,rcDays.left+iCell,rcDays.top+S(5),rcDays.left+iCell+iGap,rcDays.bottom-S(5)); //вертикальные
-	for (int i=1;i<Screen.wColumns;i++) {
-		Fill(hDC,tm,LINES_COLOR);
-		OffsetRect(&tm,iStep,0);
-	}
+	SetTextColor(hDC,color);
+	DrawText(hDC,text,-1,&rc,align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+}
+
+bool IsViewMonth(const stDAY& d)
+{
+	return d.iMonth==View.iMonth && d.iYear==View.iYear;
 }
 
 //Рисуем день
@@ -387,29 +444,31 @@ void DrawDay(HDC hDC,int i)
 	const stDAY& d=pDayMap[i];
 	if (!RectVisible(hDC,&d.rcDay)) return; //not in the part being repainted
 
-	bool bToday=d.iDay==Today.iDay && d.iMonth==Today.iMonth;
-	bool bSelected=i==iSelectedDay;
+	bool bView=IsViewMonth(d);
+	bool bToday=d.iDay==Today.iDay && d.iMonth==Today.iMonth && d.iYear==Today.iYear;
 	bool bRed=i%7>=5 || d.bHoliday; //выходной или праздник
-	COLORREF bg,text;
-	if (bToday) {
-		bg=bSelected ? DAY_COLOR : DAYBG_COLOR;
-		text=bSelected ? DAYBG_COLOR : DAY_COLOR;
-	}
-	else if (bSelected) {
-		bg=SELECTED_DAY_COLOR;
-		text=BG_COLOR;
-	}
-	else {
-		bg=d.iMonth%2 ? BG_COLOR : MONTH_COLOR; //нечетный и четный месяц
-		if (d.iMonth==Today.iMonth) text=bRed ? RED : TEXT_COLOR;
-		else text=bRed ? RED_DARK : TEXT_COLOR_DARK;
-	}
-	DrawLabel(hDC,d.strDay,d.rcDay,text,bg);
+	COLORREF bg=bView ? theme.shade : theme.bg;
+	COLORREF text=bRed ? (bView ? theme.red : theme.redDim) : (bView ? theme.text : theme.dim);
 
-	//Small square in the corner of a holiday, so it is seen on weekends and today as well
+	if (i==iSelectedDay) {
+		FillRound(hDC,d.rcDay,S(5),theme.hover,bg);
+		bg=theme.hover;
+		if (!bRed) text=theme.text;
+		else text=theme.red;
+	}
+	if (bToday) {
+		FillRound(hDC,d.rcDay,iCell/2,theme.accent,bg);
+		text=theme.onAccent;
+		bg=theme.accent;
+	}
+	SelectObject(hDC,bToday ? fntBold : fntDay);
+	DrawLabel(hDC,d.strDay,d.rcDay,text);
+
+	//Dot under a holiday, so it is seen on weekends and today as well
 	if (d.bHoliday) {
-		RECT rc={d.rcDay.right-S(4),d.rcDay.top,d.rcDay.right,d.rcDay.top+S(4)};
-		Fill(hDC,rc,bToday && !bSelected ? DAY_COLOR : RED); //light on the dark cell of today
+		int size=S(4),x=d.rcDay.left+(iCell-size)/2,y=d.rcDay.bottom-S(1)-size;
+		RECT rc={x,y,x+size,y+size};
+		FillRound(hDC,rc,size/2,bToday ? theme.onAccent : theme.red,bg);
 	}
 }
 
@@ -417,65 +476,84 @@ void DrawDay(HDC hDC,int i)
 void DrawHint(HDC hDC)
 {
 	if (!hint.bVisible) return;
-	bool bDay=iSelectedDay!=-1;
-	COLORREF color=bDay ? RED : BLACK;
 	RECT rc=hint.rcHint;
-	Fill(hDC,rc,BG_COLOR);
-	InflateRect(&rc,-2*S(3),-S(3));
-	SetBkColor(hDC,BG_COLOR);
-	SetTextColor(hDC,color);
-	DrawText(hDC,hint.text,-1,&rc,(bDay ? DT_CENTER : DT_LEFT) | DT_WORDBREAK | DT_NOPREFIX);
-	SetDCBrushColor(hDC,color);
-	FrameRect(hDC,&hint.rcHint,(HBRUSH)GetStockObject(DC_BRUSH));
+	Fill(hDC,rc,theme.bg);
+	SetDCBrushColor(hDC,theme.dim);
+	FrameRect(hDC,&rc,(HBRUSH)GetStockObject(DC_BRUSH));
+	InflateRect(&rc,-S(8),-S(5));
+	SelectObject(hDC,fntDay);
+	SetTextColor(hDC,theme.text);
+	DrawText(hDC,hint.text,-1,&rc,DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
 }
 
 //Собственно календарь, весь целиком
 void DrawCalendar(HDC hDC)
 {
-	HGDIOBJ oldFont=SelectObject(hDC,fntMonth);
-
-	//Заливаем фон
-	Fill(hDC,rcClient,BG_COLOR);
-	Fill(hDC,rcWeekLeft,W_COLOR);
-	Fill(hDC,rcWeekRight,W_COLOR);
-	RECT rc=rcMonth;
-	rc.bottom=iCell;
-	Fill(hDC,rc,MONTH_COLOR);
+	HGDIOBJ oldFont=SelectObject(hDC,fntDay);
+	SetBkMode(hDC,TRANSPARENT);
+	Fill(hDC,rcClient,theme.bg);
 
 	//Рисуем названия дней недели
 	for (int i=0;i<7;i++) {
-		RECT wL={rcWeekLeft.left,rcWeekLeft.top+i*iStep,rcWeekLeft.right,rcWeekLeft.top+i*iStep+iCell};
-		RECT wR={rcWeekRight.left,wL.top,rcWeekRight.right,wL.bottom};
-		DrawLabel(hDC,wNames[i],wL,i<5 ? BLACK : RED,W_COLOR);
-		DrawLabel(hDC,wNames[i],wR,i<5 ? BLACK : RED,W_COLOR);
+		RECT rc={iLeft-iGap-iCell,iTop+i*iStep,iLeft-iGap,iTop+i*iStep+iCell};
+		DrawLabel(hDC,lang->week[i],rc,i<5 ? theme.dim : theme.redDim);
 	}
 
-	//Рисуем карту дней
-	DrawLns(hDC);
+	//Фон главного месяца, потом дни
+	for (int i=0;i<Screen.wColumns*7;i++) {
+		if (!IsViewMonth(pDayMap[i])) continue;
+		RECT rc=pDayMap[i].rcDay;
+		InflateRect(&rc,iGap/2,iGap/2);
+		Fill(hDC,rc,theme.shade);
+	}
 	for (int i=0;i<Screen.wColumns*7;i++) DrawDay(hDC,i);
 
-	//Рисуем названия месяцев
+	//Рисуем названия месяцев; год нужен, если он не текущий
+	wchar_t str[128];
+	SelectObject(hDC,fntBold);
 	for (int j=0;j<Screen.wMonth;j++) {
-		int m=(Today.iMonth-Screen.wMonth/2+j+11)%12+1;
-		DrawLabel(hDC,month[m],pRcMonth[j],TMONTH_COLOR,m%2 ? BG_COLOR : MONTH_COLOR);
+		int n=View.iYear*12+View.iMonth-1-Screen.wMonth/2+j;
+		bool bView=j==Screen.wMonth/2;
+		RECT rc=pRcMonth[j];
+		if (bView) {
+			RECT rcShade={rc.left-iGap/2,rc.top,rc.right-iGap/2,iTop};
+			Fill(hDC,rcShade,theme.shade);
+		}
+		if (n/12==Today.iYear) wcscpy_s(str,128,lang->month[n%12+1]);
+		else swprintf_s(str,128,L"%s %d",lang->month[n%12+1],n/12);
+		rc.left+=S(5);
+		DrawLabel(hDC,str,rc,bView ? theme.text : theme.dim,DT_LEFT);
 	}
 
-	//Количество месяцев, выход и минимизация
-	wchar_t str[128];
-	RECT rcMonthNum={Screen.wSizeX-iCell,iCell,Screen.wSizeX,2*iCell};
-	swprintf_s(str,128,L"%d",(int)Screen.wMonth);
-	DrawLabel(hDC,str,rcMonthNum,BLACK,BG_COLOR);
-	if (PtInRect(&rcExit,ptMouse)) DrawLabel(hDC,L"X",rcExit,DAYBG_COLOR,BG_COLOR);
-	if (PtInRect(&rcMini,ptMouse)) DrawLabel(hDC,L"C",rcMini,DAYBG_COLOR,BG_COLOR);
+	//Дата и время; если календарь прокручен, то щелчок по ним возвращает к сегодня
+	RECT rcLine={S(10),rcTime.top-S(5),rcClient.right-S(10),rcTime.top-S(5)+(S(1)>1 ? S(1) : 1)};
+	Fill(hDC,rcLine,theme.line);
+	COLORREF color=theme.dim;
+	if (iViewOffset) {
+		color=theme.accent;
+		if (PtInRect(&rcTime,ptMouse)) FillRound(hDC,rcTime,S(5),theme.hover,theme.bg);
+	}
+	SelectObject(hDC,fntDay);
+	swprintf_s(str,128,L"%s, %d %s %d, %d:%02d:%02d",lang->weekBig[(time.wDayOfWeek+6)%7],time.wDay,lang->monthOf[time.wMonth],
+		time.wYear,time.wHour,time.wMinute,time.wSecond);
+	RECT rcText=rcTime;
+	rcText.left+=S(6);
+	DrawLabel(hDC,str,rcText,color,DT_LEFT);
 
-	//Дата и время
-	SelectObject(hDC,fntTime);
-	swprintf_s(str,128,L"%d%s%d года,%s, %d:%02d:%02d",time.wDay,sMonth[time.wMonth-1],time.wYear,
-		wNamesBig[(time.wDayOfWeek+6)%7],time.wHour,time.wMinute,time.wSecond);
-	DrawLabel(hDC,str,rcTime,BLACK,W_COLOR);
+	//Кнопки
+	static const wchar_t* glyphs[BTN_COUNT]={L"\xE738",L"\xE710",L"\xE8BB"}; //minus, plus, cross
+	SelectObject(hDC,fntIcon);
+	for (int i=0;i<BTN_COUNT;i++) {
+		bool bUsable=(i!=BTN_FEWER || Screen.wMonth>MONTHS_MIN) && (i!=BTN_MORE || Screen.wMonth<MONTHS_MAX);
+		if (bUsable && PtInRect(&rcButton[i],ptMouse)) FillRound(hDC,rcButton[i],S(5),theme.hover,theme.bg);
+		DrawLabel(hDC,glyphs[i],rcButton[i],bUsable ? theme.text : theme.line);
+	}
 
-	SelectObject(hDC,fntMonth);
 	DrawHint(hDC);
+	if (!bRoundFrame) { //Windows 10
+		SetDCBrushColor(hDC,theme.dim);
+		FrameRect(hDC,&rcClient,(HBRUSH)GetStockObject(DC_BRUSH));
+	}
 	SelectObject(hDC,oldFont);
 }
 
@@ -518,6 +596,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 	static const UINT uTaskbarCreated=RegisterWindowMessage(L"TaskbarCreated");
 	if (message==uTaskbarCreated && uTaskbarCreated) {
 		if (ptrayIcon) ptrayIcon->FRestore();
+		CheckDay(hWnd);
 		RefreshLayout(hWnd);
 		return 0;
 	}
@@ -526,7 +605,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 	{
 	//получаем сообщения из трея
 	case WM_TRAY:
-		if (lParam==WM_LBUTTONDOWN || lParam==WM_RBUTTONDOWN) ShowCalendar(hWnd,!bwinState);
+		if (lParam==WM_LBUTTONDOWN) ShowCalendar(hWnd,!bwinState);
+		else if (lParam==WM_RBUTTONUP) ShowTrayMenu(hWnd);
 		break;
 	case WM_SHOWCALENDAR:
 		ShowCalendar(hWnd,true);
@@ -535,16 +615,41 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 	case WM_DISPLAYCHANGE:
 	case WM_DPICHANGED:
 		RefreshLayout(hWnd);
+		UpdateTrayIcon(hWnd);
 		break;
 	case WM_SETTINGCHANGE:
 		if (wParam==SPI_SETWORKAREA) RefreshLayout(hWnd);
+		//Dark or light colours were chosen in Windows
+		if (wParam==SPI_SETHIGHCONTRAST || (lParam && !wcscmp((const wchar_t*)lParam,L"ImmersiveColorSet"))) {
+			ApplyTheme(hWnd);
+			UpdateTrayIcon(hWnd);
+		}
 		break;
+	//The clock was changed, or the computer woke up
+	case WM_TIMECHANGE:
+		CheckDay(hWnd);
+		break;
+	case WM_POWERBROADCAST:
+		if (wParam==PBT_APMRESUMEAUTOMATIC) CheckDay(hWnd);
+		return TRUE;
 	//команды меню
 	case WM_LBUTTONDOWN:
 	{
 		POINT pt={(short)LOWORD(lParam),(short)HIWORD(lParam)};
-		if (PtInRect(&rcExit,pt)) DestroyWindow(hWnd);
-		else if (PtInRect(&rcMini,pt)) ShowCalendar(hWnd,false);
+		if (PtInRect(&rcButton[BTN_FEWER],pt)) ChangeMonths(hWnd,Screen.wMonth-1);
+		else if (PtInRect(&rcButton[BTN_MORE],pt)) ChangeMonths(hWnd,Screen.wMonth+1);
+		else if (PtInRect(&rcButton[BTN_CLOSE],pt)) ShowCalendar(hWnd,false);
+		else if (PtInRect(&rcTime,pt)) ScrollTo(hWnd,0);
+		break;
+	}
+	case WM_MOUSEWHEEL:
+	{
+		//Touchpads send small steps: collect them into whole ones
+		static int iWheel=0;
+		iWheel+=(short)HIWORD(wParam);
+		int steps=iWheel/WHEEL_DELTA;
+		iWheel-=steps*WHEEL_DELTA;
+		if (steps) ScrollTo(hWnd,iViewOffset-steps); //up is back in time
 		break;
 	}
 	case WM_MOUSEMOVE:
@@ -571,18 +676,11 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 	}
 	case WM_KEYUP:
 		switch (wParam) {
-			case 0x21: //PageUp
-				if (Screen.wMonth<MONTHS_MAX) {
-					Screen.wMonth++;
-					RefreshLayout(hWnd);
-				}
-				break;
-			case 0x22: //PageDown
-				if (Screen.wMonth>MONTHS_MIN) {
-					Screen.wMonth--;
-					RefreshLayout(hWnd);
-				}
-				break;
+			case VK_PRIOR: ChangeMonths(hWnd,Screen.wMonth+1); break;
+			case VK_NEXT: ChangeMonths(hWnd,Screen.wMonth-1); break;
+			case VK_LEFT: ScrollTo(hWnd,iViewOffset-1); break;
+			case VK_RIGHT: ScrollTo(hWnd,iViewOffset+1); break;
+			case VK_HOME: ScrollTo(hWnd,0); break;
 		}
 		break;
 	case WM_HOTKEY:
@@ -604,6 +702,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 		{
 		case IDM_CCMINIMIZE:
 			break;
+		case IDM_SHOW:
+			ShowCalendar(hWnd,!bwinState);
+			break;
 		case IDM_ABOUT:
 			DialogBox(hInst, (LPCTSTR)IDD_ABOUTBOX, hWnd, (DLGPROC)About);
 			break;
@@ -621,6 +722,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 		break;
 	case WM_TIMER:
 		if (wParam==TM_HINT) OnHintTimer(hWnd);
+		else if (wParam==TM_DAY) CheckDay(hWnd);
 		else if (wParam==TM_CLOCK && bwinState) {
 			GetLocalTime(&time);
 			//A new day: rebuild the calendar around it
@@ -720,7 +822,10 @@ void CalculateLayout()
 	Today.iYear=time.wYear;
 	Today.iMonth=time.wMonth;
 	Today.iDay=time.wDay;
-	CalculateMonth(Today.iYear,Today.iMonth,Screen.wMonth);
+	int n=Today.iYear*12+Today.iMonth-1+iViewOffset;
+	View.iYear=n/12;
+	View.iMonth=n%12+1;
+	CalculateMonth(View.iYear,View.iMonth,Screen.wMonth);
 	for (int i=0;i<Screen.wColumns*7;i++)
 		pDayMap[i].bHoliday=IsHoliday(pDayMap[i].iYear,pDayMap[i].iMonth,pDayMap[i].iDay);
 }
@@ -729,13 +834,14 @@ void CalculateLayout()
 void SetRects(HWND hWnd)
 {
 	GetClientRect(hWnd,&rcClient);
-	SetRect(&rcExit,Screen.wSizeX-iCell,0,Screen.wSizeX,iCell); //Выход
-	SetRect(&rcMini,Screen.wSizeX-iCell,Screen.wSizeY-iCell,Screen.wSizeX,Screen.wSizeY); //Минимизация
-	SetRect(&rcTime,iCell,Screen.wSizeY-iCell,Screen.wSizeX-iCell,Screen.wSizeY);
-	SetRect(&rcWeekLeft,0,2*iCell,iCell,Screen.wSizeY-iCell);
-	SetRect(&rcWeekRight,Screen.wSizeX-iCell,2*iCell,Screen.wSizeX,Screen.wSizeY-iCell);
-	SetRect(&rcMonth,iCell,0,Screen.wSizeX-iCell,2*iCell);
-	SetRect(&rcDays,iCell,2*iCell,Screen.wSizeX-iCell,Screen.wSizeY-iCell);
+	const int iMargin=S(10),iButton=S(24);
+	SetRect(&rcDays,iLeft,iTop,Screen.wSizeX-iMargin,iTop+7*iStep-iGap);
+	int top=rcDays.bottom+S(11);
+	for (int i=0;i<BTN_COUNT;i++) {
+		int x=Screen.wSizeX-iMargin-(BTN_COUNT-i)*iButton;
+		SetRect(&rcButton[i],x,top,x+iButton,top+iButton);
+	}
+	SetRect(&rcTime,S(6),top,rcButton[0].left-S(4),top+iButton);
 }
 
 //DPI of the main screen, where the tray is
@@ -757,13 +863,13 @@ UINT GetPrimaryDpi()
 #define PRIMARY_DPI() GetPrimaryDpi()
 #endif
 
-HFONT CreateAppFont(const wchar_t* name,int px,int weight)
+HFONT CreateAppFont(const wchar_t* name,int px,int weight,BYTE charset=RUSSIAN_CHARSET)
 {
 	LOGFONT lFnt;
 	ZeroMemory(&lFnt,sizeof(lFnt));
 	lFnt.lfHeight=-S(px);
 	lFnt.lfWeight=weight;
-	lFnt.lfCharSet=RUSSIAN_CHARSET;
+	lFnt.lfCharSet=charset;
 	lFnt.lfOutPrecision=OUT_STROKE_PRECIS;
 	lFnt.lfClipPrecision=CLIP_STROKE_PRECIS;
 	lFnt.lfQuality=ANTIALIASED_QUALITY;
@@ -776,23 +882,173 @@ HFONT CreateAppFont(const wchar_t* name,int px,int weight)
 void UpdateMetrics()
 {
 	iDpi=PRIMARY_DPI();
-	iCell=S(20);
+	iCell=S(22);
 	iGap=S(2);
 	iStep=iCell+iGap;
-	Screen.wSizeY=2*iCell+7*iCell+6*iGap+iCell; //Title+Days+TimeDisplay
-	Screen.wBorderX=Screen.wBorderY=S(5);
+	iLeft=S(10)+iCell+S(4);
+	iTop=S(8)+iCell+iGap;
+	Screen.wSizeY=iTop+7*iStep-iGap+S(11)+S(24)+S(6); //Title+Days+TimeDisplay
+	Screen.wBorderX=Screen.wBorderY=S(8);
 	SystemParametersInfo(SPI_GETWORKAREA,0,&pDt,0);
 
-	DeleteObject(fntMonth);
-	DeleteObject(fntTime);
-	fntMonth=CreateAppFont(L"Tahoma",10,FW_BOLD);
-	fntTime=CreateAppFont(L"Verdana",9,FW_NORMAL);
+	DeleteObject(fntDay);
+	DeleteObject(fntBold);
+	DeleteObject(fntIcon);
+	fntDay=CreateAppFont(L"Segoe UI",12,FW_NORMAL);
+	fntBold=CreateAppFont(L"Segoe UI",12,FW_SEMIBOLD);
+	fntIcon=CreateAppFont(L"Segoe MDL2 Assets",10,FW_NORMAL,DEFAULT_CHARSET);
+}
+
+//Is the light theme chosen in Windows? AppsUseLightTheme is for windows, SystemUsesLightTheme for the taskbar
+bool ReadLightTheme(const wchar_t* valueName)
+{
+	DWORD data=1,size=sizeof(data);
+	RegGetValue(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",valueName,RRF_RT_REG_DWORD,NULL,&data,&size);
+	return data!=0;
+}
+#ifndef LIGHT_THEME //the UI test supplies its own
+#define LIGHT_THEME(name) ReadLightTheme(name)
+#endif
+
+//Take the colours from the Windows settings, round the corners on Windows 11
+void ApplyTheme(HWND hWnd)
+{
+	bool bLight=LIGHT_THEME(L"AppsUseLightTheme");
+	theme=bLight ? themeLight : themeDark;
+	HIGHCONTRAST hc={sizeof(hc)};
+	if (SystemParametersInfo(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0) && (hc.dwFlags & HCF_HIGHCONTRASTON)) {
+		theme.bg=theme.shade=theme.hover=GetSysColor(COLOR_WINDOW);
+		theme.text=theme.dim=theme.red=theme.redDim=GetSysColor(COLOR_WINDOWTEXT);
+		theme.accent=GetSysColor(COLOR_HIGHLIGHT);
+		theme.onAccent=GetSysColor(COLOR_HIGHLIGHTTEXT);
+		theme.line=GetSysColor(COLOR_GRAYTEXT);
+	}
+
+	typedef HRESULT (WINAPI *DWMSETATTRIBUTE)(HWND,DWORD,LPCVOID,DWORD);
+	static HMODULE hDwm=LoadLibraryEx(L"dwmapi.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
+	static DWMSETATTRIBUTE pSet=hDwm ? (DWMSETATTRIBUTE)(void*)GetProcAddress(hDwm,"DwmSetWindowAttribute") : NULL;
+	if (pSet) {
+		int corner=2; //DWMWCP_ROUND
+		bRoundFrame=pSet(hWnd,33,&corner,sizeof(corner))==S_OK; //DWMWA_WINDOW_CORNER_PREFERENCE
+		pSet(hWnd,34,&theme.line,sizeof(theme.line)); //DWMWA_BORDER_COLOR
+	}
+	InvalidateRect(hWnd,NULL,FALSE);
+}
+
+//Icon with the day of the month under a bar, like a page of a calendar
+HICON CreateDayIcon(int day,COLORREF color)
+{
+	int n=S(16);
+	BITMAPINFO bi;
+	ZeroMemory(&bi,sizeof(bi));
+	bi.bmiHeader.biSize=sizeof(bi.bmiHeader);
+	bi.bmiHeader.biWidth=n;
+	bi.bmiHeader.biHeight=-n;
+	bi.bmiHeader.biPlanes=1;
+	bi.bmiHeader.biBitCount=32;
+	DWORD* bits=NULL;
+	HDC hDC=CreateCompatibleDC(NULL);
+	HBITMAP hColor=CreateDIBSection(hDC,&bi,DIB_RGB_COLORS,(void**)&bits,NULL,0);
+	HBITMAP hMask=CreateBitmap(n,n,1,1,NULL);
+	HICON hIcon=NULL;
+	if (hDC && hColor && hMask) {
+		//White on black first: the brightness becomes the opacity
+		HGDIOBJ oldBmp=SelectObject(hDC,hColor);
+		HFONT font=CreateAppFont(L"Segoe UI",13,FW_SEMIBOLD);
+		HGDIOBJ oldFont=SelectObject(hDC,font);
+		RECT rc={0,0,n,n};
+		Fill(hDC,rc,RGB(0,0,0));
+		RECT rcBar={S(1),0,n-S(1),S(2)};
+		Fill(hDC,rcBar,RGB(255,255,255));
+		wchar_t str[8];
+		swprintf_s(str,8,L"%d",day);
+		SetBkMode(hDC,TRANSPARENT);
+		SetTextColor(hDC,RGB(255,255,255));
+		rc.top=S(2);
+		DrawText(hDC,str,-1,&rc,DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+		GdiFlush();
+		DWORD rgb=(GetRValue(color)<<16) | (GetGValue(color)<<8) | GetBValue(color);
+		for (int i=0;i<n*n;i++) bits[i]=((bits[i]>>8 & 0xFF)<<24) | rgb;
+		SelectObject(hDC,oldFont);
+		DeleteObject(font);
+		SelectObject(hDC,hMask);
+		PatBlt(hDC,0,0,n,n,BLACKNESS); //the mask is not used with opacity, but must be clean
+		SelectObject(hDC,oldBmp);
+		ICONINFO ii={TRUE,0,0,hMask,hColor};
+		hIcon=CreateIconIndirect(&ii);
+	}
+	if (hMask) DeleteObject(hMask);
+	if (hColor) DeleteObject(hColor);
+	if (hDC) DeleteDC(hDC);
+	return hIcon;
+}
+
+//Show today's date in the tray
+void UpdateTrayIcon(HWND hWnd)
+{
+	if (!ptrayIcon) return;
+	HICON hNew=CreateDayIcon(time.wDay,LIGHT_THEME(L"SystemUsesLightTheme") ? RGB(0,0,0) : RGB(255,255,255));
+	if (!hNew) return;
+	if (!ptrayIcon->FChangeIcon(hNew)) { //Explorer is restarting: keep the old one, TaskbarCreated will follow
+		DestroyIcon(hNew);
+		return;
+	}
+	SendMessage(hWnd,WM_SETICON,ICON_SMALL,(LPARAM)hNew);
+	wchar_t str[64];
+	swprintf_s(str,64,L"%s, %d %s %d",lang->weekBig[(time.wDayOfWeek+6)%7],time.wDay,lang->monthOf[time.wMonth],time.wYear);
+	ptrayIcon->FChangeTip(str);
+	if (hDayIcon) DestroyIcon(hDayIcon);
+	hDayIcon=hNew;
+}
+
+//Bring the tray icon up to date and wake up again at midnight, also when the calendar is hidden
+void CheckDay(HWND hWnd)
+{
+	GetLocalTime(&time);
+	UpdateTrayIcon(hWnd);
+	if (bwinState) RefreshLayout(hWnd);
+	SetTimer(hWnd,TM_DAY,((23-time.wHour)*3600+(59-time.wMinute)*60+60-time.wSecond)*1000-time.wMilliseconds+50,NULL);
+}
+
+void ShowTrayMenu(HWND hWnd)
+{
+	HMENU hMenu=CreatePopupMenu();
+	if (!hMenu) return;
+	AppendMenu(hMenu,MF_STRING,IDM_SHOW,bwinState ? lang->menuHide : lang->menuShow);
+	AppendMenu(hMenu,MF_STRING,IDM_ABOUT,lang->menuAbout);
+	AppendMenu(hMenu,MF_SEPARATOR,0,NULL);
+	AppendMenu(hMenu,MF_STRING,IDM_EXIT,lang->menuExit);
+	SetMenuDefaultItem(hMenu,IDM_SHOW,FALSE);
+	POINT pt;
+	GetCursorPos(&pt);
+	SetForegroundWindow(hWnd); //otherwise the menu stays open after a click elsewhere
+	TrackPopupMenu(hMenu,TPM_RIGHTBUTTON,pt.x,pt.y,0,hWnd,NULL);
+	PostMessage(hWnd,WM_NULL,0,0);
+	DestroyMenu(hMenu);
+}
+
+void ChangeMonths(HWND hWnd,int num)
+{
+	if (num<MONTHS_MIN || num>MONTHS_MAX) return;
+	Screen.wMonth=(WORD)num;
+	RefreshLayout(hWnd);
+}
+
+//Show the months around another one: 0 is today, 100 years at most either way
+void ScrollTo(HWND hWnd,int offset)
+{
+	if (offset<-1200) offset=-1200;
+	if (offset>1200) offset=1200;
+	if (offset==iViewOffset) return;
+	iViewOffset=offset;
+	RefreshLayout(hWnd);
 }
 
 //Show or hide the calendar
 void ShowCalendar(HWND hWnd,bool bShow)
 {
 	bwinState=bShow;
+	iViewOffset=0; //always opens at today
 	if (bShow) {
 		RefreshLayout(hWnd);
 		ShowWindow(hWnd, SW_SHOW);
@@ -802,6 +1058,9 @@ void ShowCalendar(HWND hWnd,bool bShow)
 		KillTimer(hWnd,TM_CLOCK);
 		HideHint(hWnd);
 		ShowWindow(hWnd, SW_HIDE);
+		ptMouse.x=ptMouse.y=-1;
+		iSelectedDay=-1;
+		msTrack=false;
 	}
 }
 
@@ -983,8 +1242,8 @@ bool GetHolidayText(int year,int month,int day,wchar_t* out,size_t size)
 bool GetMonthText(POINT pt,wchar_t* out,size_t size)
 {
 	out[0]=0;
-	int month=Today.iMonth-Screen.wMonth/2;
-	int year=Today.iYear;
+	int month=View.iMonth-Screen.wMonth/2;
+	int year=View.iYear;
 	if (month<1) { month+=12; year--; }
 	for (int k=0;k<Screen.wMonth;k++,month++) {
 		if (month>12) { month=1; year++; }
@@ -1005,10 +1264,11 @@ bool GetMonthText(POINT pt,wchar_t* out,size_t size)
 //Rebuild and resize the calendar in place: new day or new number of months
 void RefreshLayout(HWND hWnd)
 {
+	int iOldWidth=Screen.wSizeX;
+	POINT pt=ptMouse;
 	GetLocalTime(&time);
 	UpdateMetrics();
 	CalculateLayout();
-	//Everything may have moved: wait for the mouse to move again
 	HideHint(hWnd);
 	iSelectedDay=-1;
 	ptMouse.x=ptMouse.y=-1;
@@ -1017,6 +1277,11 @@ void RefreshLayout(HWND hWnd)
 		Screen.wSizeX, Screen.wSizeY, SWP_NOACTIVATE);
 	SetRects(hWnd);
 	InvalidateRect(hWnd,NULL,FALSE);
+	//The mouse has not moved, but there is something else under it. The right edge stays in place
+	if (pt.x!=-1) {
+		pt.x+=Screen.wSizeX-iOldWidth;
+		MouseMoved(hWnd,pt);
+	}
 }
 
 //Строим карту дней: num месяцев вокруг данного, по неделе в столбце
@@ -1042,21 +1307,16 @@ void CalculateMonth(int year,int month,int num)
 		pDayMap[k].iYear=month>1 ? year : year-1;
 	}
 
-	int total=0; //дней на карте, целое число недель
+	//Столбцов всегда столько, чтобы хватило самым длинным месяцам: окно не прыгает при прокрутке
+	Screen.wColumns=(WORD)((num*31+5+6)/7);
+	int total=Screen.wColumns*7;
 	for (int m=0;m<=num;m++) {
 		int days=DaysInMonth(year,month);
-		//Столбцы, в которых стоит название месяца; у соседних есть общий столбец
-		int left=iCell+i/7*iStep;
-		if (m<num) {
-			pRcMonth[m].left=m ? left : iCell;
-			pRcMonth[m].right=iCell+(i+days-1)/7*iStep+iCell;
-			pRcMonth[m].top=month%2 ? 0 : iCell;
-			pRcMonth[m].bottom=pRcMonth[m].top+iCell;
-			//Месяц начинается с понедельника: общего столбца нет
-			if (m && i%7==0) pRcMonth[m-1].right=left;
-			total=((i+days-1)/7+1)*7;
-		}
-		for (int d=1;d<=days && (m<num || i<total);d++,i++) {
+		//Название месяца стоит над столбцами от его первого до первого столбца следующего
+		int left=iLeft+i/7*iStep;
+		if (m) pRcMonth[m-1].right=left;
+		if (m<num) SetRect(&pRcMonth[m],left,iTop-iGap-iCell,iLeft+Screen.wColumns*iStep,iTop-iGap);
+		for (int d=1;d<=days && i<total;d++,i++) {
 			pDayMap[i].iDay=d;
 			pDayMap[i].iMonth=month;
 			pDayMap[i].iYear=year;
@@ -1064,14 +1324,13 @@ void CalculateMonth(int year,int month,int num)
 		if (++month>12) { month=1; year++; }
 	}
 
-	Screen.wColumns=total/7;
-	Screen.wSizeX=2*iCell+Screen.wColumns*iStep-iGap;
+	Screen.wSizeX=iLeft+Screen.wColumns*iStep-iGap+S(10);
 
 	for (int k=0;k<total;k++) {
 		stDAY& d=pDayMap[k];
 		swprintf_s(d.strDay,3,L"%d",d.iDay);
-		d.rcDay.left=iCell+k/7*iStep;
-		d.rcDay.top=2*iCell+k%7*iStep;
+		d.rcDay.left=iLeft+k/7*iStep;
+		d.rcDay.top=iTop+k%7*iStep;
 		d.rcDay.right=d.rcDay.left+iCell;
 		d.rcDay.bottom=d.rcDay.top+iCell;
 	}
@@ -1088,6 +1347,22 @@ void RegistryTrack()
 	RegCloseKey(hkRegKey);
 	//Missing, wrong type or out of range: keep the default
 	if (!err && type==REG_DWORD && dwData>=MONTHS_MIN && dwData<=MONTHS_MAX) Screen.wMonth=(WORD)dwData;
+}
+
+//Язык: ru или uk. Если значения нет, создаем его с ru
+void LoadLanguage()
+{
+	HKEY hkRegKey;
+	wchar_t code[8]={0};
+	DWORD type=0,size=sizeof(code)-sizeof(wchar_t);
+	lang=&languages[0];
+	if (RegOpenKeyEx(HKEY_CURRENT_USER,REG_KEY,0,KEY_QUERY_VALUE | KEY_SET_VALUE,&hkRegKey)) return;
+	LONG err=RegQueryValueEx(hkRegKey,REG_LANGUAGE,NULL,&type,(LPBYTE)code,&size);
+	if (err==ERROR_FILE_NOT_FOUND) RegSetValueEx(hkRegKey,REG_LANGUAGE,0,REG_SZ,(const BYTE*)L"ru",3*sizeof(wchar_t));
+	RegCloseKey(hkRegKey);
+	if (err || type!=REG_SZ) return;
+	for (int i=0;i<2;i++)
+		if (!_wcsicmp(code,languages[i].code)) lang=&languages[i];
 }
 
 //Сохраняем значение в реестр
@@ -1107,8 +1382,9 @@ void MouseMoved(HWND hWnd,POINT pt)
 	if (pt.x==ptMouse.x && pt.y==ptMouse.y) return; //Windows repeats the message on its own
 	HideHint(hWnd);
 
-	if (PtInRect(&rcExit,pt)!=PtInRect(&rcExit,ptMouse)) InvalidateRect(hWnd,&rcExit,FALSE);
-	if (PtInRect(&rcMini,pt)!=PtInRect(&rcMini,ptMouse)) InvalidateRect(hWnd,&rcMini,FALSE);
+	for (int i=0;i<BTN_COUNT;i++)
+		if (PtInRect(&rcButton[i],pt)!=PtInRect(&rcButton[i],ptMouse)) InvalidateRect(hWnd,&rcButton[i],FALSE);
+	if (PtInRect(&rcTime,pt)!=PtInRect(&rcTime,ptMouse)) InvalidateRect(hWnd,&rcTime,FALSE);
 	ptMouse=pt;
 
 	int iDay=-1;
@@ -1141,30 +1417,21 @@ void OnHintTimer(HWND hWnd)
 	}
 
 	//Размер текста
-	const int iBorder=S(3);
-	RECT rcText={0,0,rcDays.right-rcDays.left-4*iBorder,0};
+	RECT rcText={0,0,rcDays.right-rcDays.left-2*S(8),0};
 	HDC hDC=GetDC(hWnd);
-	HGDIOBJ oldFont=SelectObject(hDC,fntMonth);
+	HGDIOBJ oldFont=SelectObject(hDC,fntDay);
 	DrawText(hDC,hint.text,-1,&rcText,DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
 	SelectObject(hDC,oldFont);
 	ReleaseDC(hWnd,hDC);
 
+	//Возле мышки: ниже, а если там нет места, то выше
 	RECT& rc=hint.rcHint;
-	int iHeight=rcText.bottom+2*iBorder;
-	if (iSelectedDay!=-1) {
-		//О празднике: во всю ширину. Для понедельника-среды внизу, для четверга-воскресенья вверху
-		if (iHeight>rcDays.bottom-rcDays.top) iHeight=rcDays.bottom-rcDays.top;
-		rc=rcDays;
-		if (iSelectedDay%7>2) rc.bottom=rc.top+iHeight;
-		else rc.top=rc.bottom-iHeight;
-	}
-	else {
-		//О месяце: возле мышки, но не выходя за окно
-		int x=ptMouse.x+S(15),y=ptMouse.y+S(10);
-		SetRect(&rc,x,y,x+rcText.right+4*iBorder,y+iHeight);
-		if (rc.right>rcDays.right) OffsetRect(&rc,rcDays.right-rc.right,0);
-		if (rc.bottom>rcDays.bottom) rc.bottom=rcDays.bottom;
-	}
+	int w=rcText.right+2*S(8),h=rcText.bottom+2*S(5);
+	int x=ptMouse.x+S(12),y=ptMouse.y+S(18);
+	if (x+w>rcDays.right) x=rcDays.right-w;
+	if (y+h>rcDays.bottom) y=ptMouse.y-S(8)-h;
+	if (y<S(4)) y=S(4);
+	SetRect(&rc,x,y,x+w,y+h);
 	hint.bVisible=true;
 	InvalidateRect(hWnd,&rc,FALSE);
 	SetTimer(hWnd,TM_HINT,HINT_TIME,NULL);
