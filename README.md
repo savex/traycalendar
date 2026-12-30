@@ -69,6 +69,8 @@ tools\build-windows.cmd
 On an Apple Silicon Mac, `tools/build-mac.sh` cross-compiles with Apple clang, the
 linker that comes with Rust, and mingw-w64. The programs go to `dist/`.
 
+`TrayCalendar.sln` is there for working in Visual Studio 2022 or later.
+
 ## Test
 
 - `tests/calendar_check.sh` (macOS) compares the calendar with real dates for
@@ -78,3 +80,7 @@ linker that comes with Rust, and mingw-w64. The programs go to `dist/`.
 
 [docs/MODERNIZATION.md](docs/MODERNIZATION.md) has the details of the 2026 update and
 what is left to do.
+
+## Licence
+
+[MIT](LICENSE)
