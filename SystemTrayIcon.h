@@ -5,7 +5,7 @@ class SystemTrayIcon
 {
 BOOL fIsPlaced;
 NOTIFYICONDATA nid;
-void SetTip (LPSTR lpszTip);
+void SetTip (LPCTSTR lpszTip);
 
 public:
 
@@ -15,9 +15,10 @@ SystemTrayIcon (): fIsPlaced (FALSE) {}
 	if (fIsPlaced) FDelete ();
 }
 
-BOOL FAdd (HWND hwnd, UINT uID, HICON hicon, LPSTR lpszTip, UINT msg);
+BOOL FAdd (HWND hwnd, UINT uID, HICON hicon, LPCTSTR lpszTip, UINT msg);
 BOOL FChangeIcon (HICON hicon);
-BOOL FChangeTip (LPSTR lpszTip);
+BOOL FChangeTip (LPCTSTR lpszTip);
 BOOL FDelete ();
+BOOL FRestore ();
 
 };
