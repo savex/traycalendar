@@ -79,6 +79,18 @@ struct stHOTKEY
 };
 #define HOTKEY_COUNT 3
 
+//Holidays from hdays.dat, which lies next to the program
+#define HOLIDAYS_MAX 400
+struct stHOLIDAY
+{
+	int iDay;
+	int iMonth;
+	wchar_t name[64];
+	wchar_t text[256];
+} holidays[HOLIDAYS_MAX];
+int iHolidays=0;
+wchar_t strHoliday[1024]; //tooltip of the selected day
+
 //Structures
 //Config
 struct stCONFIG
@@ -175,6 +187,8 @@ void RefreshLayout(HWND hWnd);
 void UpdateMetrics();
 void ShowCalendar(HWND hWnd,bool bShow);
 void LoadHotkeys(HWND hWnd);
+void LoadHolidays();
+bool GetHolidayText(int day,int month,wchar_t* out,size_t size);
 bool RegistryTrack();
 bool RegistryUpdate();
 void DrawHint(HDC hDC,WORD xPos,WORD yPos,COLORREF bgColor, COLORREF textColor,const wchar_t* text);
@@ -415,6 +429,8 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 	//Работаем с реестром
 	RegistryTrack();
     
+	LoadHolidays();
+
 	//Калькулируем количество столбцов и размер экрана
 	CalculateLayout();
 
@@ -490,6 +506,15 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 
    return TRUE;
 }
+//Small square in the corner of a holiday, so it is seen on weekends and today as well
+void DrawHolidayMark(HDC hDC,const stDAY& d,bool bSelected)
+{
+	if (!d.bHoliday) return;
+	bool bToday=time.wDay==d.iDay && time.wMonth==d.iMonth;
+	RECT rc={d.rcDay.right-S(4),d.rcDay.top,d.rcDay.right,d.rcDay.top+S(4)};
+	FillRect(hDC,&rc,bToday && !bSelected ? brCDay : brRed); //light on the dark cell of today
+}
+
 bool DrawMonths(HDC hDC)
 {
 	HGDIOBJ oldBrush, oldFnt;
@@ -562,11 +587,11 @@ bool DrawMonths(HDC hDC)
 				FillRect(hDC,&rcCurDay,brMonth);
 				pDayMap[tmp].DayBrush=brMonth; //Запомним браш
 			}
-			if ((iCurWeekDay==5) || (iCurWeekDay==6)) SetTextColor(hDC,RED_DARK);
+			if ((iCurWeekDay==5) || (iCurWeekDay==6) || pDayMap[tmp].bHoliday) SetTextColor(hDC,RED_DARK);
 
 			if (pDayMap[tmp].iMonth==time.wMonth) {
 				SetTextColor(hDC,TEXT_COLOR);
-				if ((iCurWeekDay==5) || (iCurWeekDay==6)) SetTextColor(hDC,RED);
+				if ((iCurWeekDay==5) || (iCurWeekDay==6) || pDayMap[tmp].bHoliday) SetTextColor(hDC,RED);
 			}
 			//Также запомним цвета, использованные для рисования этого дня
 			pDayMap[tmp].bkColor=GetBkColor(hDC);
@@ -583,6 +608,7 @@ bool DrawMonths(HDC hDC)
 			}
 			//Запомним рамку соответствующего дня в карте дней
 			memcpy(&pDayMap[tmp].rcDay,&rcCurDay,sizeof(RECT)); 
+			DrawHolidayMark(hDC,pDayMap[tmp],false);
 			//Перейдем к следующему дню в столбце
 			rcCurDay.top+=iStep;
 			rcCurDay.bottom=rcCurDay.top+iCell;
@@ -903,7 +929,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 				
 				//Подсказки о праздниках, а также другие...
 				DrawHint(hdc,xPos+S(15),yPos+S(10),BG_COLOR,BLACK,L"Подсказка!");
-				DrawHintHolyday(hdc,BG_COLOR,RED,L"Праздник. Описание праздника.");
+				DrawHintHolyday(hdc,BG_COLOR,RED,strHoliday);
 
 				//Считаем время
 				if (hint.bShow && hint.iDelay<=config.HintHideTime) 
@@ -972,6 +998,8 @@ void CalculateLayout()
 	wLayoutYear=time.wYear;
 	SetFebruary(time.wYear,time.wMonth);
 	CalculateMonth(Screen.wMonth);
+	for (int i=0;i<Screen.wColumns*7;i++)
+		pDayMap[i].bHoliday=GetHolidayText(pDayMap[i].iDay,pDayMap[i].iMonth,strHoliday,1024);
 }
 
 //Set the areas of the window from its size
@@ -1105,6 +1133,83 @@ void LoadHotkeys(HWND hWnd)
 			&& RegisterHotKey(hWnd,hk->id,mods | MOD_NOREPEAT,vk);
 	}
 	if (hkRegKey) RegCloseKey(hkRegKey);
+}
+
+//Read one line of the [HOLYDAYS] section: day;month;name;text~
+bool ParseHoliday(wchar_t* line,stHOLIDAY* h)
+{
+	wchar_t* part[4]={line,NULL,NULL,NULL};
+	for (int i=1;i<4;i++) {
+		part[i]=wcschr(part[i-1],L';');
+		if (!part[i]) {
+			if (i<3) return false; //day, month and name are required
+			break;
+		}
+		*part[i]++=0;
+	}
+	h->iDay=_wtoi(part[0]);
+	h->iMonth=_wtoi(part[1]);
+	if (h->iDay<1 || h->iDay>31 || h->iMonth<1 || h->iMonth>12) return false;
+
+	wchar_t* last=part[3] ? part[3] : part[2];
+	size_t len=wcslen(last);
+	while (len && (last[len-1]==L'~' || last[len-1]==L' ' || last[len-1]==L'\t')) last[--len]=0;
+	wcsncpy_s(h->name,64,part[2],_TRUNCATE);
+	wcsncpy_s(h->text,256,part[3] ? part[3] : L"",_TRUNCATE);
+	return h->name[0]!=0;
+}
+
+//Load hdays.dat, in UTF-8 or Windows-1251. Without the file there are no holidays.
+void LoadHolidays()
+{
+	const DWORD MAX_BYTES=256*1024;
+	wchar_t path[MAX_PATH];
+	iHolidays=0;
+
+	DWORD len=GetModuleFileName(NULL,path,MAX_PATH);
+	wchar_t* slash=len<MAX_PATH ? wcsrchr(path,L'\\') : NULL;
+	if (!slash || (slash+1-path)+wcslen(L"hdays.dat")>=MAX_PATH) return;
+	wcscpy_s(slash+1,MAX_PATH-(slash+1-path),L"hdays.dat");
+
+	HANDLE hFile=CreateFile(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+	if (hFile==INVALID_HANDLE_VALUE) return;
+	DWORD size=GetFileSize(hFile,NULL), got=0;
+	char* bytes=(char*)malloc(MAX_BYTES);
+	wchar_t* text=(wchar_t*)malloc((MAX_BYTES+1)*sizeof(wchar_t));
+	if (bytes && text && size && size<=MAX_BYTES && ReadFile(hFile,bytes,size,&got,NULL) && got) {
+		int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,bytes,got,text,MAX_BYTES);
+		if (!n) n=MultiByteToWideChar(1251,0,bytes,got,text,MAX_BYTES);
+		text[n]=0;
+
+		bool bSection=false;
+		wchar_t* next=NULL;
+		wchar_t* first=text[0]==0xFEFF ? text+1 : text; //skip the byte order mark
+		for (wchar_t* line=wcstok_s(first,L"\r\n",&next);line && iHolidays<HOLIDAYS_MAX;line=wcstok_s(NULL,L"\r\n",&next)) {
+			while (*line==L' ' || *line==L'\t') line++;
+			if (line[0]==L'/' && line[1]==L'/') continue;
+			if (line[0]==L'[') bSection=!_wcsnicmp(line,L"[HOLYDAYS]",10);
+			else if (bSection && ParseHoliday(line,&holidays[iHolidays])) iHolidays++;
+		}
+	}
+	free(text);
+	free(bytes);
+	CloseHandle(hFile);
+}
+
+//Text of all the holidays on this day. False if there are none.
+bool GetHolidayText(int day,int month,wchar_t* out,size_t size)
+{
+	out[0]=0;
+	for (int i=0;i<iHolidays;i++) {
+		if (holidays[i].iDay!=day || holidays[i].iMonth!=month) continue;
+		if (out[0]) wcsncat_s(out,size,L"\n",_TRUNCATE);
+		wcsncat_s(out,size,holidays[i].name,_TRUNCATE);
+		if (holidays[i].text[0]) {
+			wcsncat_s(out,size,L"\n",_TRUNCATE);
+			wcsncat_s(out,size,holidays[i].text,_TRUNCATE);
+		}
+	}
+	return out[0]!=0;
 }
 
 //Rebuild and resize the calendar in place: new day or new number of months
@@ -1392,7 +1497,6 @@ void DrawHint(HDC hDC,WORD xPos,WORD yPos,COLORREF bgColor, COLORREF textColor,c
 //Выводит подсказку о празднике в клиентское окно
 void DrawHintHolyday(HDC hDC,COLORREF bgColor, COLORREF textColor,const wchar_t* text)
 {
-	SIZE Size;
 	int Border=S(3);
 	HBRUSH bgBrush,frBrush;
 	COLORREF oldBgColor,oldTxColor;
@@ -1422,21 +1526,26 @@ void DrawHintHolyday(HDC hDC,COLORREF bgColor, COLORREF textColor,const wchar_t*
 
 			//Длинна строки символов
 			HGDIOBJ oldFont=SelectObject(hDC,fntMonth);
-			GetTextExtentPoint32(hDC,text,(int)wcslen(text),&Size);
+			//Long text goes on several lines
+			const UINT format=DT_CENTER | DT_WORDBREAK | DT_NOPREFIX;
+			RECT rcText={0,0,rcDays.right-rcDays.left-4*Border,0};
+			DrawText(hDC,text,-1,&rcText,format | DT_CALCRECT);
+			int iHeight=rcText.bottom+2*Border;
+			if (iHeight>rcDays.bottom-rcDays.top) iHeight=rcDays.bottom-rcDays.top;
 
 			//Регион вывода подсказки
-			//Если текущий день понедельник-четверг, то подсказка внизу
-			//пятница-воскресенье - вверху
+			//Если текущий день понедельник-среда, то подсказка внизу
+			//четверг-воскресенье - вверху
 			dtHint.rcHint.right=rcDays.right;
 			dtHint.rcHint.left=rcDays.left;
 			
-			if (iSelectedDay%7>4) {
+			if (iSelectedDay%7>2) {
 				dtHint.rcHint.top=rcDays.top;
-				dtHint.rcHint.bottom=dtHint.rcHint.top+Size.cy+Border;
+				dtHint.rcHint.bottom=dtHint.rcHint.top+iHeight;
 			}
 			else {
 				dtHint.rcHint.bottom=rcDays.bottom;
-				dtHint.rcHint.top=dtHint.rcHint.bottom-Size.cy-Border;
+				dtHint.rcHint.top=dtHint.rcHint.bottom-iHeight;
 			}
 
 			//Запоминаем старое
@@ -1445,7 +1554,9 @@ void DrawHintHolyday(HDC hDC,COLORREF bgColor, COLORREF textColor,const wchar_t*
 			
 			//Рисуем подсказку
 			FillRect(hDC,&dtHint.rcHint,bgBrush);
-			DrawText(hDC,text,(int)wcslen(text),&dtHint.rcHint,DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+			rcText=dtHint.rcHint;
+			InflateRect(&rcText,-2*Border,-Border);
+			DrawText(hDC,text,-1,&rcText,format);
 			FrameRect(hDC,&dtHint.rcHint,frBrush);
 			
 			//Сохраним координату подсказки, чтобы потом можно было узнать двигалась она или нет
@@ -1532,6 +1643,7 @@ void DayMapUpdate(HDC hDC)
 					DrawText(hDC,pDayMap[tmp].strDay,(int)wcslen(pDayMap[tmp].strDay),&pDayMap[tmp].rcDay,DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 				}
 			}
+			DrawHolidayMark(hDC,pDayMap[tmp],pDayMap[tmp].bSelected);
 			//Следующий день недели
 			iCurWeekDay++;
 		} while (iCurWeekDay<7);
@@ -1562,7 +1674,7 @@ void DayMapMouseCheck()
 				iSelectedDay=j;
 
 				//Подсказка о празднике
-				dtHint.bShow=true;
+				dtHint.bShow=GetHolidayText(pDayMap[j].iDay,pDayMap[j].iMonth,strHoliday,1024);
 			}
 		}
 	}
