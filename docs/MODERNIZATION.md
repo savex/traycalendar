@@ -69,7 +69,8 @@ with these overrides:
 
 Holidays have red numbers and a small mark in the corner of the day
 (`screenshots/holidays.png`). Hovering over a holiday shows its name and text from `hdays.dat`
-(`screenshots/tooltip.png`); other days show no tooltip. Each line under
+(`screenshots/tooltip.png`); other days show no tooltip. Hovering over
+a month's name lists the holidays in that month. Each line under
 `[HOLYDAYS]` is `day;month;name;text~`. The file can be UTF-8 or Windows-1251, and
 is read at start and on restart (Ctrl+Alt+Shift+W). Holidays that move from year to
 year aren't supported.
@@ -84,8 +85,7 @@ non-Microsoft compilers accept it.
   A one-second clock timer is enough.
 - Replace the arithmetic in `CalculateMonth` with real date functions.
 - Merge the duplicated cleanup, show/hide and tooltip code.
-- The tooltip over the month names still shows placeholder text ("Подсказка!").
 - Update the project: current toolset, x64, no `UpgradeFromVC71.props`.
-- Stop tracking the Visual Studio caches (`TrayCalendar.sdf`, `ipch/`, about 64 MB)
-  and the upgrade logs. `MyConfig/TrayCalendar.res` is needed by the macOS build.
-- `README.md` is empty.
+- The old Visual Studio caches (about 64 MB) are no longer tracked but remain in the
+  Git history.
+- Choose a licence.
