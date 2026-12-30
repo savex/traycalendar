@@ -55,8 +55,15 @@ description.
 1;1;Новый год;Первый день года.~
 ```
 
-Save it as UTF-8 or Windows-1251. Holidays that move from year to year, such as
-Easter, aren't supported.
+For holidays that move from year to year, write one of these in place of the day:
+
+| Line | When |
+|---|---|
+| `easter;0;Пасха;…~` | Orthodox Easter; the second number is days after it, so `49` is Trinity Sunday |
+| `easter-west;0;Пасха;…~` | Western (Catholic and Protestant) Easter |
+| `sun2;5;День матери;…~` | Second Sunday of May; use `mon` to `sun` with `1` to `5`, or `-1` for the last |
+
+Save the file as UTF-8 or Windows-1251, then restart the program.
 
 ## Build
 
