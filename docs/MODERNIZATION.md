@@ -71,8 +71,9 @@ Holidays have red numbers and a small mark in the corner of the day
 (`screenshots/tooltip.png`); other days show no tooltip. Hovering over
 a month's name lists the holidays in that month. Each line under
 `[HOLYDAYS]` is `day;month;name;text~`. The file can be UTF-8 or Windows-1251, and
-is read at start and on restart (Ctrl+Alt+Shift+W). Holidays that move from year to
-year aren't supported.
+is read at start and on restart (Ctrl+Alt+Shift+W). Easter, days counted from it, and
+days such as the second Sunday of May are worked out for each year; the README has the
+format. The date test checks them for 2024-2032.
 
 The backslash include path in `SystemTrayIcon.cpp` was also changed so that
 non-Microsoft compilers accept it.
