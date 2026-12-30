@@ -9,6 +9,7 @@ MINGW="${MINGW:-/usr/local/Cellar/mingw-w64/11.0.1}"
 LLD="${LLD:-$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/rust-lld}"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 mkdir -p "$ROOT/dist"
+cp "$ROOT/hdays.dat" "$ROOT/dist/"
 cp "$ROOT"/*.cpp "$ROOT"/*.h "$W"
 # Prebuilt resources: no resource compiler is available with this toolchain.
 # If TrayCalendar.rc changes, regenerate this file (rc.exe or windres).
