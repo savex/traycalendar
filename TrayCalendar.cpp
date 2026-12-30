@@ -80,10 +80,14 @@ struct stHOTKEY
 
 //Holidays from hdays.dat, which lies next to the program
 #define HOLIDAYS_MAX 400
+enum HOLIDAYTYPE { HT_DATE, HT_WEEKDAY, HT_EASTER, HT_EASTER_WEST };
 struct stHOLIDAY
 {
-	int iDay;
+	HOLIDAYTYPE type;
+	int iDay; //for HT_WEEKDAY: which one in the month, from 1, or -1 for the last
 	int iMonth;
+	int iWeekDay; //HT_WEEKDAY: Monday is 0
+	int iOffset; //HT_EASTER: days after Easter, negative before
 	wchar_t name[64];
 	wchar_t text[256];
 } holidays[HOLIDAYS_MAX];
@@ -94,6 +98,7 @@ struct stDAY
 {
 	int iDay; //День
 	int iMonth; //Месяц
+	int iYear; //Год
 	wchar_t strDay[3]; //День (строка)
 	bool bHoliday; //Праздник?
 	RECT rcDay; //квадрат дня на экране
@@ -164,8 +169,8 @@ void ShowCalendar(HWND hWnd,bool bShow);
 void StartClock(HWND hWnd);
 void LoadHotkeys(HWND hWnd);
 void LoadHolidays();
-bool IsHoliday(int day,int month);
-bool GetHolidayText(int day,int month,wchar_t* out,size_t size);
+bool IsHoliday(int year,int month,int day);
+bool GetHolidayText(int year,int month,int day,wchar_t* out,size_t size);
 bool GetMonthText(POINT pt,wchar_t* out,size_t size);
 void RegistryTrack();
 void RegistryUpdate();
@@ -677,6 +682,38 @@ int DaysInMonth(int year,int month)
 	return month==12 ? 31 : DayNumber(year,month+1,1)-DayNumber(year,month,1);
 }
 
+//Easter, as a day number: orthodox by the Julian calendar, western by the Gregorian
+int EasterNumber(int year,bool bWest)
+{
+	int a=year%19;
+	if (!bWest) {
+		int d=(19*a+15)%30;
+		int e=(2*(year%4)+4*(year%7)-d+34)%7;
+		int n=d+e+114;
+		return DayNumber(year,n/31,n%31+1)+year/100-year/400-2; //from Julian to Gregorian
+	}
+	int b=year/100,c=year%100;
+	int h=(19*a+b-b/4-(b-(b+8)/25+1)/3+15)%30;
+	int l=(32+2*(b%4)+2*(c/4)-h-c%4)%7;
+	int n=h+l-7*((a+11*h+22*l)/451)+114;
+	return DayNumber(year,n/31,n%31+1);
+}
+
+//Day number of a holiday in this year, or -1 if the year does not have it
+int HolidayNumber(const stHOLIDAY& h,int year)
+{
+	if (h.type==HT_EASTER || h.type==HT_EASTER_WEST)
+		return EasterNumber(year,h.type==HT_EASTER_WEST)+h.iOffset;
+
+	int days=DaysInMonth(year,h.iMonth);
+	int day=h.iDay;
+	if (h.type==HT_WEEKDAY) {
+		int first=(h.iWeekDay-(DayNumber(year,h.iMonth,1)+2)%7+7)%7+1; //first such weekday
+		day=h.iDay>0 ? first+(h.iDay-1)*7 : first+(days-first)/7*7;
+	}
+	return day<=days ? DayNumber(year,h.iMonth,day) : -1;
+}
+
 //Build the day map around the current date
 void CalculateLayout()
 {
@@ -685,7 +722,7 @@ void CalculateLayout()
 	Today.iDay=time.wDay;
 	CalculateMonth(Today.iYear,Today.iMonth,Screen.wMonth);
 	for (int i=0;i<Screen.wColumns*7;i++)
-		pDayMap[i].bHoliday=IsHoliday(pDayMap[i].iDay,pDayMap[i].iMonth);
+		pDayMap[i].bHoliday=IsHoliday(pDayMap[i].iYear,pDayMap[i].iMonth,pDayMap[i].iDay);
 }
 
 //Set the areas of the window from its size
@@ -826,6 +863,37 @@ void LoadHotkeys(HWND hWnd)
 	if (hkRegKey) RegCloseKey(hkRegKey);
 }
 
+//Read the day and month fields. The day can also be
+//  easter or easter-west, and the second field is then the number of days after it;
+//  mon1 to sun5, or mon-1 to sun-1 for the last such weekday of the month.
+bool ParseHolidayDate(wchar_t* day,const wchar_t* month,stHOLIDAY* h)
+{
+	static const wchar_t* names[7]={L"mon",L"tue",L"wed",L"thu",L"fri",L"sat",L"sun"};
+	size_t len=wcslen(day);
+	while (len && (day[len-1]==L' ' || day[len-1]==L'\t')) day[--len]=0;
+
+	h->iWeekDay=h->iOffset=0;
+	h->type=HT_DATE;
+	h->iDay=_wtoi(day);
+	h->iMonth=_wtoi(month);
+
+	if (!_wcsicmp(day,L"easter") || !_wcsicmp(day,L"easter-west")) {
+		h->type=day[6] ? HT_EASTER_WEST : HT_EASTER;
+		h->iOffset=h->iMonth;
+		h->iDay=h->iMonth=0;
+		return h->iOffset>=-80 && h->iOffset<=200; //stays within the year
+	}
+	if (h->iMonth<1 || h->iMonth>12) return false;
+	for (int i=0;i<7;i++) {
+		if (_wcsnicmp(day,names[i],3)) continue;
+		h->type=HT_WEEKDAY;
+		h->iWeekDay=i;
+		h->iDay=_wtoi(day+3);
+		return h->iDay==-1 || (h->iDay>=1 && h->iDay<=5);
+	}
+	return h->iDay>=1 && h->iDay<=31;
+}
+
 //Read one line of the [HOLYDAYS] section: day;month;name;text~
 bool ParseHoliday(wchar_t* line,stHOLIDAY* h)
 {
@@ -838,9 +906,7 @@ bool ParseHoliday(wchar_t* line,stHOLIDAY* h)
 		}
 		*part[i]++=0;
 	}
-	h->iDay=_wtoi(part[0]);
-	h->iMonth=_wtoi(part[1]);
-	if (h->iDay<1 || h->iDay>31 || h->iMonth<1 || h->iMonth>12) return false;
+	if (!ParseHolidayDate(part[0],part[1],h)) return false;
 
 	wchar_t* last=part[3] ? part[3] : part[2];
 	size_t len=wcslen(last);
@@ -887,19 +953,21 @@ void LoadHolidays()
 	CloseHandle(hFile);
 }
 
-bool IsHoliday(int day,int month)
+bool IsHoliday(int year,int month,int day)
 {
+	int n=DayNumber(year,month,day);
 	for (int i=0;i<iHolidays;i++)
-		if (holidays[i].iDay==day && holidays[i].iMonth==month) return true;
+		if (HolidayNumber(holidays[i],year)==n) return true;
 	return false;
 }
 
 //Text of all the holidays on this day. False if there are none.
-bool GetHolidayText(int day,int month,wchar_t* out,size_t size)
+bool GetHolidayText(int year,int month,int day,wchar_t* out,size_t size)
 {
 	out[0]=0;
+	int n=DayNumber(year,month,day);
 	for (int i=0;i<iHolidays;i++) {
-		if (holidays[i].iDay!=day || holidays[i].iMonth!=month) continue;
+		if (HolidayNumber(holidays[i],year)!=n) continue;
 		if (out[0]) wcsncat_s(out,size,L"\n",_TRUNCATE);
 		wcsncat_s(out,size,holidays[i].name,_TRUNCATE);
 		if (holidays[i].text[0]) {
@@ -916,12 +984,15 @@ bool GetMonthText(POINT pt,wchar_t* out,size_t size)
 {
 	out[0]=0;
 	int month=Today.iMonth-Screen.wMonth/2;
-	if (month<1) month+=12;
-	for (int k=0;k<Screen.wMonth;k++,month=month%12+1) {
+	int year=Today.iYear;
+	if (month<1) { month+=12; year--; }
+	for (int k=0;k<Screen.wMonth;k++,month++) {
+		if (month>12) { month=1; year++; }
 		if (!PtInRect(&pRcMonth[k],pt)) continue;
-		for (int day=1;day<=31;day++)
+		int first=DayNumber(year,month,1),days=DaysInMonth(year,month);
+		for (int day=1;day<=days;day++)
 			for (int i=0;i<iHolidays;i++) {
-				if (holidays[i].iDay!=day || holidays[i].iMonth!=month) continue;
+				if (HolidayNumber(holidays[i],year)!=first+day-1) continue;
 				wchar_t line[80];
 				swprintf_s(line,80,L"%s%d: %s",out[0] ? L"\n" : L"",day,holidays[i].name);
 				wcsncat_s(out,size,line,_TRUNCATE);
@@ -968,6 +1039,7 @@ void CalculateMonth(int year,int month,int num)
 	for (int k=0;k<offset;k++) {
 		pDayMap[k].iDay=prev-offset+1+k;
 		pDayMap[k].iMonth=month>1 ? month-1 : 12;
+		pDayMap[k].iYear=month>1 ? year : year-1;
 	}
 
 	int total=0; //дней на карте, целое число недель
@@ -987,6 +1059,7 @@ void CalculateMonth(int year,int month,int num)
 		for (int d=1;d<=days && (m<num || i<total);d++,i++) {
 			pDayMap[i].iDay=d;
 			pDayMap[i].iMonth=month;
+			pDayMap[i].iYear=year;
 		}
 		if (++month>12) { month=1; year++; }
 	}
@@ -1047,7 +1120,7 @@ void MouseMoved(HWND hWnd,POINT pt)
 		iSelectedDay=iDay;
 	}
 
-	bool bText=iDay!=-1 ? GetHolidayText(pDayMap[iDay].iDay,pDayMap[iDay].iMonth,hint.text,2048)
+	bool bText=iDay!=-1 ? GetHolidayText(pDayMap[iDay].iYear,pDayMap[iDay].iMonth,pDayMap[iDay].iDay,hint.text,2048)
 		: GetMonthText(pt,hint.text,2048);
 	if (bText) SetTimer(hWnd,TM_HINT,HINT_DELAY,NULL);
 }
