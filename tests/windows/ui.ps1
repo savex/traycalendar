@@ -1,9 +1,9 @@
 # UI test. First run: tools\build-windows.cmd test
-# Then run this from a desktop session (not plain SSH), once with -Part basic and
-# once with -Part windows. Each part takes under a minute.
+# Then run this from a desktop session (not plain SSH), with -Part basic, then
+# -Part windows, then -Part holidays. Each part takes under a minute.
 # Results go to build_output\ui.log and build_output\*.png. It stops without
 # changing anything if TrayCalendar settings already exist for this user.
-param([ValidateSet('basic','windows')]$Part='basic')
+param([ValidateSet('basic','windows','holidays')]$Part='basic')
 $ErrorActionPreference='Continue'
 $root=(Resolve-Path "$PSScriptRoot\..\..").Path; $d="$root\build_output"; $log="$d\ui-$Part.log"; Remove-Item "$d\ui.done","$log" -EA 0
 function L($m){Add-Content $log $m}
@@ -70,7 +70,7 @@ if($Part -eq 'basic'){
  $r=Rect $p; $l=(90 -shl 16) -bor 100; Post $p 0x200 0 $l; Start-Sleep -m 2000; Shot $p 'tip_on'; Post $p 0x2A3 0; Start-Sleep -m 700; Shot $p 'tip_off'
  $l=(10 -shl 16) -bor 100; Post $p 0x200 0 $l; Start-Sleep -m 2000; Shot $p 'tip_month'; Post $p 0x2A3 0
  Quit $p 'fake'
-}else{
+}elseif($Part -eq 'windows'){
  function Vis($p){[W]::IsWindowVisible([W]::Find($p.Id))}
  function Place($p){$a=New-Object R;[void][W]::SystemParametersInfo(0x30,0,[ref]$a,0);$r=Rect $p;"gap to work area right=$($a.r-$r.r) bottom=$($a.b-$r.b)"}
  # hotkeys: 1=Alt 2=Ctrl 4=Shift; Z=0x5A W=0x57 Q=0x51 F9=0x78
@@ -93,6 +93,24 @@ if($Part -eq 'basic'){
  # scaling
  foreach($x in 120,144,192){$env:TC_DPI=$x;$p=Go 'build_output\FakeClock.exe';$r=Rect $p;L "dpi $x size=$($r.r-$r.l)x$($r.b-$r.t) $(Place $p)";Shot $p "dpi$x";Quit $p "dpi$x"}
  $env:TC_DPI=$null
+}else{
+ # Hover over "today" (found by its dark green) with the clock set to different days
+ function Today($p){$r=Rect $p;$b=New-Object Drawing.Bitmap ($r.r-$r.l),($r.b-$r.t);$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($r.l,$r.t,0,0,$b.Size);$g.Dispose()
+  for($y=0;$y -lt $b.Height;$y+=4){for($x=0;$x -lt $b.Width;$x+=4){$c=$b.GetPixel($x,$y);if($c.R -eq 45 -and $c.G -eq 90 -and $c.B -eq 40){$b.Dispose();return @(($x+4),($y+4))}}};$b.Dispose()}
+ # the tooltip frame is pure RGB(180,0,0) along the first column of the days area
+ function Tip($p){$r=Rect $p;$b=New-Object Drawing.Bitmap 1,($r.b-$r.t);$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen(($r.l+21),$r.t,0,0,$b.Size);$g.Dispose();$n=0;for($y=0;$y -lt $b.Height;$y++){$c=$b.GetPixel(0,$y);if($c.R -eq 180 -and $c.G -eq 0 -and $c.B -eq 0){$n++}};$b.Dispose();$n}
+ function Hover($date,$months,$name){SetReg $months DWord;$env:TC_DATE=$date;$p=Go 'build_output\FakeClock.exe';$t=Today $p;Post $p 0x200 0 (($t[1] -shl 16) -bor $t[0]);Start-Sleep -m 1700;L "$name $date months=$months tooltip height=$(Tip $p)";Shot $p "hol_$name";Quit $p $name}
+ Hover '2027-01-01' 3 'newyear'; Hover '2027-03-08' 3 'long3'; Hover '2027-02-23' 7 'long7'; Hover '2027-05-01' 3 'weekend'; Hover '2027-03-09' 3 'ordinary'
+ # corner marks: count them at 100% scale, where a cell is 20 px and the step is 22
+ function Marks($date,$months,$name){SetReg $months DWord;$env:TC_DATE=$date;$p=Go 'build_output\FakeClock.exe';Start-Sleep -m 300;$r=Rect $p;$b=New-Object Drawing.Bitmap ($r.r-$r.l),($r.b-$r.t);$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($r.l,$r.t,0,0,$b.Size);$g.Dispose()
+  $red=0;$light=0;for($x=39;$x -lt $b.Width-20;$x+=22){for($i=0;$i -lt 7;$i++){$c=$b.GetPixel($x,42+22*$i);if($c.R -eq 180 -and $c.G -eq 0){$red++};if($c.R -eq 245 -and $c.G -eq 255 -and $c.B -eq 245){$light++}}}
+  L "$name $date months=$months marks red=$red today=$light";$b.Save("$d\hol_$name.png");$b.Dispose();Quit $p $name}
+ Marks '2027-05-03' 3 'marks_may'; Marks '2027-01-01' 3 'marks_newyear'; Marks '2027-03-10' 7 'marks_seven'
+ # UTF-8 file with two entries on one day, bad lines and an entry outside the section
+ $f="$d\hdays.dat"; $save=[IO.File]::ReadAllBytes($f); $u=[char]0x416+[char]0x457
+ try{[IO.File]::WriteAllText($f,"9;3;Outside;x~`r`n[HOLYDAYS]`r`n9;3;$u one;First~`r`n40;3;Bad;x~`r`nrubbish`r`n;;;`r`n9;3;Two & three`r`n[EVENTS]`r`n9;3;Event;x~`r`n",(New-Object Text.UTF8Encoding $true));Hover '2027-03-09' 3 'utf8'
+  Remove-Item $f;Hover '2027-01-01' 3 'nofile'}finally{[IO.File]::WriteAllBytes($f,$save)}
+ $env:TC_DATE=$null
 }
 }catch{L "ERROR $_"}finally{
  $procs|?{!$_.HasExited}|%{$_.Kill()}

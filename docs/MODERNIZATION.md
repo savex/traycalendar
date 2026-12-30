@@ -10,7 +10,8 @@ Status as of 2026-12-30. Tested on Windows 11 Pro (build 26300, x64).
 | `dist/TrayCalendar-x86.exe` | Same, 32-bit |
 | `dist/TrayCalendar-mac-x64.exe`, `-mac-x86.exe` | Cross-compiled on macOS |
 
-All are standalone and unsigned, so SmartScreen may warn about downloaded copies.
+Keep `hdays.dat` in the same folder as the program; without it there are no
+holiday tooltips. All are standalone and unsigned, so SmartScreen may warn about downloaded copies.
 
 ## Building and testing
 
@@ -22,7 +23,7 @@ All are standalone and unsigned, so SmartScreen may warn about downloaded copies
   dates for 2024-2032.
 - UI test (Windows): `tools\build-windows.cmd test`, then
   `powershell -ExecutionPolicy Bypass -File tests\windows\ui.ps1 -Part basic` and
-  again with `-Part windows`, in a desktop session.
+  again with `-Part windows` and `-Part holidays`, in a desktop session.
 
 The Visual Studio project still targets `v120` (VS 2013) and Win32 only. It builds
 with these overrides:
@@ -64,6 +65,15 @@ with these overrides:
   the icon returns after Explorer restarts.
 - **Single copy:** starting the app again shows the copy already running.
 
+### Holidays
+
+Holidays have red numbers and a small mark in the corner of the day
+(`screenshots/holidays.png`). Hovering over a holiday shows its name and text from `hdays.dat`
+(`screenshots/tooltip.png`); other days show no tooltip. Each line under
+`[HOLYDAYS]` is `day;month;name;text~`. The file can be UTF-8 or Windows-1251, and
+is read at start and on restart (Ctrl+Alt+Shift+W). Holidays that move from year to
+year aren't supported.
+
 The backslash include path in `SystemTrayIcon.cpp` was also changed so that
 non-Microsoft compilers accept it.
 
@@ -74,7 +84,7 @@ non-Microsoft compilers accept it.
   A one-second clock timer is enough.
 - Replace the arithmetic in `CalculateMonth` with real date functions.
 - Merge the duplicated cleanup, show/hide and tooltip code.
-- `hdays.dat` is never loaded, so every day shows placeholder holiday text.
+- The tooltip over the month names still shows placeholder text ("Подсказка!").
 - Update the project: current toolset, x64, no `UpgradeFromVC71.props`.
 - Stop tracking the Visual Studio caches (`TrayCalendar.sdf`, `ipch/`, about 64 MB)
   and the upgrade logs. `MyConfig/TrayCalendar.res` is needed by the macOS build.

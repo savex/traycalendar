@@ -1,7 +1,7 @@
 #include <windows.h>
 #include <stdlib.h>
-// test clock: starts at 2027-12-31 23:59:50 local
-static void WINAPI FakeLocalTime(LPSYSTEMTIME o){static ULONGLONG t0=GetTickCount64();SYSTEMTIME b={2027,12,5,31,23,59,50,0};FILETIME f;SystemTimeToFileTime(&b,&f);ULARGE_INTEGER u;u.LowPart=f.dwLowDateTime;u.HighPart=f.dwHighDateTime;u.QuadPart+=(GetTickCount64()-t0)*10000;f.dwLowDateTime=u.LowPart;f.dwHighDateTime=u.HighPart;FileTimeToSystemTime(&f,o);}
+// test clock: starts at 2027-12-31 23:59:50 local, or at noon on TC_DATE (2027-03-08)
+static void WINAPI FakeLocalTime(LPSYSTEMTIME o){static ULONGLONG t0=GetTickCount64();SYSTEMTIME b={2027,12,5,31,23,59,50,0};wchar_t e[16]={};if(GetEnvironmentVariableW(L"TC_DATE",e,16)){b.wYear=(WORD)_wtoi(e);b.wMonth=(WORD)_wtoi(e+5);b.wDay=(WORD)_wtoi(e+8);b.wHour=12;b.wMinute=b.wSecond=0;}FILETIME f;SystemTimeToFileTime(&b,&f);ULARGE_INTEGER u;u.LowPart=f.dwLowDateTime;u.HighPart=f.dwHighDateTime;u.QuadPart+=(GetTickCount64()-t0)*10000;f.dwLowDateTime=u.LowPart;f.dwHighDateTime=u.HighPart;FileTimeToSystemTime(&f,o);}
 #define GetLocalTime FakeLocalTime
 // posted mouse messages have no real cursor behind them: do not auto-leave
 #define TrackMouseEvent(p) (TRUE)
