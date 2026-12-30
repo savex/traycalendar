@@ -1,19 +1,20 @@
 #include "StdAfx.h"
-#include ".\systemtrayicon.h"
+#include "SystemTrayIcon.h"
 
-void SystemTrayIcon::SetTip (LPSTR lpszTip)
+void SystemTrayIcon::SetTip (LPCTSTR lpszTip)
 {
 if (lpszTip)
-	lstrcpyn (nid.szTip, lpszTip, sizeof (nid.szTip));
+	lstrcpyn (nid.szTip, lpszTip, ARRAYSIZE (nid.szTip));
 else
-	nid.szTip[0] = '\0';
+	nid.szTip[0] = TEXT('\0');
 }
 
-BOOL SystemTrayIcon::FAdd (HWND hwnd, UINT uID, HICON hicon, LPSTR lpszTip, UINT msg)
+BOOL SystemTrayIcon::FAdd (HWND hwnd, UINT uID, HICON hicon, LPCTSTR lpszTip, UINT msg)
 {
 if (fIsPlaced) return FALSE;
 
 if (msg) {
+	ZeroMemory (&nid, sizeof (nid));
 	nid.cbSize = sizeof (NOTIFYICONDATA);
 	nid.hWnd = hwnd;
 	nid.uID = uID;
@@ -26,9 +27,6 @@ if (msg) {
 }
 else
 	fIsPlaced = FALSE;
-if (hicon)
-	DestroyIcon (hicon);
-
 return fIsPlaced;
 }
 
@@ -49,16 +47,16 @@ nid.hIcon = oldIcon;
 return res;
 }
 
-BOOL SystemTrayIcon::FChangeTip (LPSTR lpszTip)
+BOOL SystemTrayIcon::FChangeTip (LPCTSTR lpszTip)
 {
 if (!fIsPlaced)
 return FALSE;
 
-char oldTip[sizeof (nid.szTip)];
+TCHAR oldTip[ARRAYSIZE (nid.szTip)];
 if (nid.szTip)
-lstrcpyn (oldTip, nid.szTip, sizeof (nid.szTip));
+lstrcpyn (oldTip, nid.szTip, ARRAYSIZE (nid.szTip));
 else
-oldTip[0] = '\0';
+oldTip[0] = TEXT('\0');
 
 SetTip (lpszTip);
 nid.uFlags = NIF_TIP;
@@ -80,3 +78,12 @@ fIsPlaced =!Shell_NotifyIcon(NIM_DELETE, &nid);
 return fIsPlaced;
 }
 
+//Put the icon back after Explorer has restarted and lost it
+BOOL SystemTrayIcon::FRestore ()
+{
+if (!fIsPlaced)
+return FALSE;
+
+nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+return Shell_NotifyIcon(NIM_ADD, &nid);
+}
