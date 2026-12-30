@@ -106,6 +106,13 @@ if($Part -eq 'basic'){
   $red=0;$light=0;for($x=39;$x -lt $b.Width-20;$x+=22){for($i=0;$i -lt 7;$i++){$c=$b.GetPixel($x,42+22*$i);if($c.R -eq 180 -and $c.G -eq 0){$red++};if($c.R -eq 245 -and $c.G -eq 255 -and $c.B -eq 245){$light++}}}
   L "$name $date months=$months marks red=$red today=$light";$b.Save("$d\hol_$name.png");$b.Dispose();Quit $p $name}
  Marks '2027-05-03' 3 'marks_may'; Marks '2027-01-01' 3 'marks_newyear'; Marks '2027-03-10' 7 'marks_seven'
+ # hover over month names; count the pixels (one in four) that change below the header
+ function Grab($p){$r=Rect $p;$b=New-Object Drawing.Bitmap ($r.r-$r.l),($r.b-$r.t);$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($r.l,$r.t,0,0,$b.Size);$g.Dispose();$b}
+ function CountChanged($a,$b){$n=0;for($y=42;$y -lt $a.Height-22;$y+=2){for($x=22;$x -lt $a.Width-22;$x+=2){if($a.GetPixel($x,$y).ToArgb() -ne $b.GetPixel($x,$y).ToArgb()){$n++}}};$n}
+ SetReg 3 DWord;$env:TC_DATE='2027-05-03';$p=Go 'build_output\FakeClock.exe';$a=Grab $p
+ foreach($h in @(@('may',172,10),@('june_none',270,30),@('april',75,30))){Post $p 0x200 0 (($h[2] -shl 16) -bor $h[1]);Start-Sleep -m 1700;$b=Grab $p;L "month $($h[0]) changed=$(CountChanged $a $b)";$b.Save("$d\hol_month_$($h[0]).png");$b.Dispose()}
+ Post $p 0x2A3 0;Start-Sleep -m 500;$b=Grab $p;L "month after leaving changed=$(CountChanged $a $b)";Quit $p 'month'
+ SetReg 7 DWord;$env:TC_DATE='2027-11-10';$p=Go 'build_output\FakeClock.exe';Post $p 0x200 0 ((10 -shl 16) -bor 560);Start-Sleep -m 1700;Shot $p 'hol_month_nextyear';Quit $p 'nextyear'
  # UTF-8 file with two entries on one day, bad lines and an entry outside the section
  $f="$d\hdays.dat"; $save=[IO.File]::ReadAllBytes($f); $u=[char]0x416+[char]0x457
  try{[IO.File]::WriteAllText($f,"9;3;Outside;x~`r`n[HOLYDAYS]`r`n9;3;$u one;First~`r`n40;3;Bad;x~`r`nrubbish`r`n;;;`r`n9;3;Two & three`r`n[EVENTS]`r`n9;3;Event;x~`r`n",(New-Object Text.UTF8Encoding $true));Hover '2027-03-09' 3 'utf8'

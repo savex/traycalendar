@@ -90,6 +90,7 @@ struct stHOLIDAY
 } holidays[HOLIDAYS_MAX];
 int iHolidays=0;
 wchar_t strHoliday[1024]; //tooltip of the selected day
+wchar_t strMonth[2048]; //tooltip of the month under the mouse
 
 //Structures
 //Config
@@ -189,6 +190,7 @@ void ShowCalendar(HWND hWnd,bool bShow);
 void LoadHotkeys(HWND hWnd);
 void LoadHolidays();
 bool GetHolidayText(int day,int month,wchar_t* out,size_t size);
+bool GetMonthText(POINT pt,wchar_t* out,size_t size);
 bool RegistryTrack();
 bool RegistryUpdate();
 void DrawHint(HDC hDC,WORD xPos,WORD yPos,COLORREF bgColor, COLORREF textColor,const wchar_t* text);
@@ -765,8 +767,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 		DayMapMouseCheck();
 
 		//Обрабатываем подсказки
-		if (PtInRect(&rcMonth,ptMouse)) hint.bShow=true;
-		else hint.bShow=false;
+		hint.bShow=GetMonthText(ptMouse,strMonth,2048);
 
 		ReleaseDC(hWnd,hdc);
 
@@ -928,7 +929,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 				DayMapUpdate(hdc);
 				
 				//Подсказки о праздниках, а также другие...
-				DrawHint(hdc,xPos+S(15),yPos+S(10),BG_COLOR,BLACK,L"Подсказка!");
+				DrawHint(hdc,xPos+S(15),yPos+S(10),BG_COLOR,BLACK,strMonth);
 				DrawHintHolyday(hdc,BG_COLOR,RED,strHoliday);
 
 				//Считаем время
@@ -1212,6 +1213,27 @@ bool GetHolidayText(int day,int month,wchar_t* out,size_t size)
 	return out[0]!=0;
 }
 
+//Holidays of the month whose name is at this point, one per line by date.
+//False if there is no month name there or the month has no holidays.
+bool GetMonthText(POINT pt,wchar_t* out,size_t size)
+{
+	out[0]=0;
+	int month=Day.iMonth-Screen.wMonth/2;
+	if (month<1) month+=12;
+	for (int k=0;k<Screen.wMonth;k++,month=month%12+1) {
+		if (!PtInRect(&pRcMonth[k],pt)) continue;
+		for (int day=1;day<=31;day++)
+			for (int i=0;i<iHolidays;i++) {
+				if (holidays[i].iDay!=day || holidays[i].iMonth!=month) continue;
+				wchar_t line[80];
+				swprintf_s(line,80,L"%s%d: %s",out[0] ? L"\n" : L"",day,holidays[i].name);
+				wcsncat_s(out,size,line,_TRUNCATE);
+			}
+		break;
+	}
+	return out[0]!=0;
+}
+
 //Rebuild and resize the calendar in place: new day or new number of months
 void RefreshLayout(HWND hWnd)
 {
@@ -1424,7 +1446,6 @@ bool RegistryUpdate()
 //Выводит в окне программы строку с текстом
 void DrawHint(HDC hDC,WORD xPos,WORD yPos,COLORREF bgColor, COLORREF textColor,const wchar_t* text)
 {
-	SIZE Size;
 	int Border=S(3);
 	HBRUSH bgBrush,frBrush;
 	COLORREF oldBgColor,oldTxColor;
@@ -1454,13 +1475,15 @@ void DrawHint(HDC hDC,WORD xPos,WORD yPos,COLORREF bgColor, COLORREF textColor,c
 
 			//Длинна строки символов
 			HGDIOBJ oldFont=SelectObject(hDC,fntMonth);
-			GetTextExtentPoint32(hDC,text,(int)wcslen(text),&Size);
+			const UINT format=DT_LEFT | DT_WORDBREAK | DT_NOPREFIX;
+			RECT rcText={0,0,rcDays.right-rcDays.left-4*Border,0};
+			DrawText(hDC,text,-1,&rcText,format | DT_CALCRECT);
 
 			//Регион вывода подсказки
-			hint.rcHint.top=yPos;
-			hint.rcHint.bottom=hint.rcHint.top+Size.cy+Border;
-			hint.rcHint.left=xPos;
-			hint.rcHint.right=hint.rcHint.left+Size.cx+Border+S(3);
+			SetRect(&hint.rcHint,xPos,yPos,xPos+rcText.right+4*Border,yPos+rcText.bottom+2*Border);
+			//Keep it inside the window
+			if (hint.rcHint.right>rcDays.right) OffsetRect(&hint.rcHint,rcDays.right-hint.rcHint.right,0);
+			if (hint.rcHint.bottom>rcDays.bottom) hint.rcHint.bottom=rcDays.bottom;
 
 			//Запоминаем старое
 			oldBgColor=SetBkColor(hDC,bgColor);
@@ -1468,7 +1491,9 @@ void DrawHint(HDC hDC,WORD xPos,WORD yPos,COLORREF bgColor, COLORREF textColor,c
 			
 			//Рисуем подсказку
 			FillRect(hDC,&hint.rcHint,bgBrush);
-			DrawText(hDC,text,(int)wcslen(text),&hint.rcHint,DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+			rcText=hint.rcHint;
+			InflateRect(&rcText,-2*Border,-Border);
+			DrawText(hDC,text,-1,&rcText,format);
 			FrameRect(hDC,&hint.rcHint,frBrush);
 			
 			//Сохраним координату подсказки, чтобы потом можно было узнать двигалась она или нет
