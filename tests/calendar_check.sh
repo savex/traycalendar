@@ -13,25 +13,24 @@ cat <<'E'
 #include <cstdlib>
 #include <ctime>
 #include <cwchar>
-typedef unsigned short WORD; typedef unsigned UINT; typedef unsigned COLORREF; typedef void* HBRUSH;
+typedef unsigned short WORD;
 struct RECT{int left,top,right,bottom;};
 #define ZeroMemory(p,n) memset(p,0,n)
-void _itow_s(int v,wchar_t*b,int n,int){swprintf(b,n,L"%d",v);}
+#define swprintf_s swprintf
 E
 # Pull the code under test out of the source by pattern, not line number.
-sed -n '/^struct stDAY/,/^} Day;/p; /^struct stSCREEN/,/^} Screen;/p; /^int weekDay\[\]/p; /^int colMonth\[\]/p; /^stDAY pDayMap/p; /^int iCell/p; /^int iStartDay/p; /^RECT pRcMonth/p' "$W/u.cpp"
-sed -n '/^void SetFebruary(int year,int month)[[:space:]]*$/,/^}/p' "$W/u.cpp"
-sed -n '/^void CalculateMonth(WORD num)[[:space:]]*$/,/^}/p' "$W/u.cpp"
+sed -n '/^struct stDAY/,/^};/p; /^struct stSCREEN/,/^} Screen;/p; /^stDAY pDayMap/p; /^int iCell/p; /^RECT pRcMonth/p' "$W/u.cpp"
+for f in 'int DayNumber(int year,int month,int day)' 'int DaysInMonth(int year,int month)' 'void CalculateMonth(int year,int month,int num)'; do
+  sed -n "/^$f\$/,/^}/p" "$W/u.cpp"
+done
 cat <<'E'
 int main(int,char**v){
   int num=atoi(v[1]),bad=0,total=0,by[13]={};
   for(int y=2024;y<=2032;y++)for(int m=1;m<=12;m++)for(int d=1;d<=31;d++){
     tm t={};t.tm_year=y-1900;t.tm_mon=m-1;t.tm_mday=d;t.tm_hour=12;mktime(&t);
     if(t.tm_mon!=m-1)continue;
-    SetFebruary(y,m);
-    memset(&Day,0,sizeof Day);memset(&Screen,0,sizeof Screen);memset(pDayMap,0,sizeof pDayMap);
-    Day.iDay=d;Day.iMonth=m;Day.iWeekDay=t.tm_wday;Screen.wMonth=num;
-    CalculateMonth(num);total++;
+    memset(&Screen,0,sizeof Screen);Screen.wMonth=num;
+    CalculateMonth(y,m,num);total++;
     int at=-1,n=Screen.wColumns*7,b=0;
     for(int i=0;i<n;i++)if(pDayMap[i].iDay==d&&pDayMap[i].iMonth==m){at=i;break;}
     if(at<0||at%7!=(t.tm_wday+6)%7)b=1;
